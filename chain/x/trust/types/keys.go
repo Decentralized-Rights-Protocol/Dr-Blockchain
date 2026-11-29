@@ -16,8 +16,14 @@ const (
 var (
 	KeyPrefixTrustState = []byte{0x01}
 	KeyPrefixTrustIndex = []byte{0x02}
+	KeyPrefixParams     = []byte{0x03}
 )
 
 func TrustStateKey(address string) []byte {
 	return append(KeyPrefixTrustState, []byte(address)...)
+}
+
+// ParamsKey returns the store key under which module params are persisted.
+func ParamsKey() []byte {
+	return KeyPrefixParams
 }

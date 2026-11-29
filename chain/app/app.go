@@ -215,7 +215,7 @@ func NewDRPApp(
 		consensustypes.StoreKey, poattypes.StoreKey, posttypes.StoreKey,
 		rightstypes.StoreKey, trusttypes.StoreKey, evidencetypes.StoreKey,
 	)
-	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey, evidencetypes.TStoreKey)
+	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey, poattypes.TStoreKey, evidencetypes.TStoreKey)
 
 	app := &DRPApp{
 		BaseApp:           bApp,
@@ -229,10 +229,15 @@ func NewDRPApp(
 	// ── DRP protocol keepers ─────────────────────────────────────────────────
 	govModAddr := authtypes.NewModuleAddress(govtypes.ModuleName).String()
 
-	app.PoATKeeper = poatkeeper.NewKeeper(encodingConfig.Marshaler, keys[poattypes.StoreKey])
-	app.PoSTKeeper = postkeeper.NewKeeper(encodingConfig.Marshaler, keys[posttypes.StoreKey])
+	app.PoATKeeper = poatkeeper.NewKeeper(
+		encodingConfig.Marshaler,
+		keys[poattypes.StoreKey],
+		tkeys[poattypes.TStoreKey],
+		govModAddr,
+	)
+	app.PoSTKeeper = postkeeper.NewKeeper(encodingConfig.Marshaler, keys[posttypes.StoreKey], govModAddr)
 	app.RightsKeeper = rightskeeper.NewKeeper(encodingConfig.Marshaler, keys[rightstypes.StoreKey])
-	app.TrustKeeper = trustkeeper.NewKeeper(encodingConfig.Marshaler, keys[trusttypes.StoreKey])
+	app.TrustKeeper = trustkeeper.NewKeeper(encodingConfig.Marshaler, keys[trusttypes.StoreKey], govModAddr)
 	app.EvidenceKeeper = evidencekeeper.NewKeeper(
 		encodingConfig.Marshaler,
 		keys[evidencetypes.StoreKey],

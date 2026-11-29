@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// queryServer returns existing keeper records as opaque JSON without migrating state.
-// Params remains Unimplemented because InitGenesis does not persist parameters.
+// queryServer returns existing keeper records as opaque JSON without
+// migrating state.
 type queryServer struct {
 	types.UnimplementedQueryServer
 	keeper Keeper
@@ -20,6 +20,16 @@ type queryServer struct {
 var _ types.QueryServer = (*queryServer)(nil)
 
 func NewQueryServer(k Keeper) types.QueryServer { return &queryServer{keeper: k} }
+
+// Params returns the persisted module parameters. Chains initialized before
+// params persistence see the defaults.
+func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*types.QueryParamsResponse, error) {
+	data, err := json.Marshal(s.keeper.GetParams(sdk.UnwrapSDKContext(ctx)))
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode params JSON")
+	}
+	return &types.QueryParamsResponse{ParamsJson: data}, nil
+}
 
 func (s queryServer) StatusRecord(ctx context.Context, req *types.QueryStatusRecordRequest) (*types.QueryStatusRecordResponse, error) {
 	if req == nil {
