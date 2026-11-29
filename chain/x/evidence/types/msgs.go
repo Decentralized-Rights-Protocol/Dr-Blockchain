@@ -14,6 +14,10 @@ import (
 const (
 	TypeMsgAnchorEvidence = "anchor_evidence"
 	TypeMsgRevokeEvidence = "revoke_evidence"
+
+	// MaxReasonLength bounds the revocation reason so that revocation
+	// messages cannot carry unbounded free text on-chain.
+	MaxReasonLength = 256
 )
 
 var _ sdk.Msg = &MsgAnchorEvidence{}
@@ -47,20 +51,38 @@ func (msg *MsgAnchorEvidence) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(msg.Submitter); err != nil {
 		return sdkerrors.ErrInvalidAddress.Wrapf("invalid submitter: %s", err)
 	}
-	if msg.CID == "" {
-		return ErrInvalidCID
+	if err := ValidateCIDv1(msg.CID); err != nil {
+		return err
 	}
 	if msg.ContentHash == "" {
 		return ErrEmptyContentHash
 	}
+	if err := ValidateHashHex(msg.ContentHash); err != nil {
+		return ErrInvalidHash.Wrap("content_hash")
+	}
 	if msg.MetadataHash == "" {
 		return ErrEmptyMetadataHash
+	}
+	if err := ValidateHashHex(msg.MetadataHash); err != nil {
+		return ErrInvalidHash.Wrap("metadata_hash")
+	}
+	if err := ValidateEvidenceType(msg.EvidenceType); err != nil {
+		return ErrInvalidEvidenceType
 	}
 	return nil
 }
 
 // MsgRevokeEvidence revokes an anchored evidence commitment.
 // Only the original submitter or a governance-authorised address may revoke.
+
+// NewMsgRevokeEvidence builds a revocation message.
+func NewMsgRevokeEvidence(authority, commitmentID, reason string) *MsgRevokeEvidence {
+	return &MsgRevokeEvidence{
+		Authority:    authority,
+		CommitmentID: commitmentID,
+		Reason:       reason,
+	}
+}
 
 func (msg *MsgRevokeEvidence) Route() string { return RouterKey }
 func (msg *MsgRevokeEvidence) Type() string  { return TypeMsgRevokeEvidence }
@@ -77,6 +99,9 @@ func (msg *MsgRevokeEvidence) ValidateBasic() error {
 	}
 	if msg.CommitmentID == "" {
 		return sdkerrors.ErrInvalidRequest.Wrap("commitment_id must not be empty")
+	}
+	if len(msg.Reason) > MaxReasonLength {
+		return sdkerrors.ErrInvalidRequest.Wrapf("reason exceeds %d bytes", MaxReasonLength)
 	}
 	return nil
 }

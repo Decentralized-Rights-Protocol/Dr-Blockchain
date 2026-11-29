@@ -215,7 +215,7 @@ func NewDRPApp(
 		consensustypes.StoreKey, poattypes.StoreKey, posttypes.StoreKey,
 		rightstypes.StoreKey, trusttypes.StoreKey, evidencetypes.StoreKey,
 	)
-	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey)
+	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey, evidencetypes.TStoreKey)
 
 	app := &DRPApp{
 		BaseApp:           bApp,
@@ -227,18 +227,24 @@ func NewDRPApp(
 	}
 
 	// ── DRP protocol keepers ─────────────────────────────────────────────────
+	govModAddr := authtypes.NewModuleAddress(govtypes.ModuleName).String()
+
 	app.PoATKeeper = poatkeeper.NewKeeper(encodingConfig.Marshaler, keys[poattypes.StoreKey])
 	app.PoSTKeeper = postkeeper.NewKeeper(encodingConfig.Marshaler, keys[posttypes.StoreKey])
 	app.RightsKeeper = rightskeeper.NewKeeper(encodingConfig.Marshaler, keys[rightstypes.StoreKey])
 	app.TrustKeeper = trustkeeper.NewKeeper(encodingConfig.Marshaler, keys[trusttypes.StoreKey])
-	app.EvidenceKeeper = evidencekeeper.NewKeeper(encodingConfig.Marshaler, keys[evidencetypes.StoreKey])
+	app.EvidenceKeeper = evidencekeeper.NewKeeper(
+		encodingConfig.Marshaler,
+		keys[evidencetypes.StoreKey],
+		tkeys[evidencetypes.TStoreKey],
+		govModAddr,
+	)
 
 	// ── Params keeper (legacy, for subspace support) ────────────────────────
 	app.ParamsKeeper = initParamsKeeper(
 		encodingConfig.Marshaler, encodingConfig.Amino,
 		keys[paramstypes.StoreKey], tkeys[paramstypes.TStoreKey],
 	)
-	govModAddr := authtypes.NewModuleAddress(govtypes.ModuleName).String()
 	app.ConsensusParamsKeeper = consensuskeeper.NewKeeper(app.cdc, keys[consensustypes.StoreKey], govModAddr)
 	bApp.SetParamStore(&app.ConsensusParamsKeeper)
 

@@ -5,6 +5,9 @@
 //  2. No reference to IPFS node is held here; off-chain services use
 //     the DRP_IPFS_API_URL env var to interact with IPFS.
 //  3. The keeper exposes a clear "anchor / confirm / revoke" lifecycle.
+//  4. Governance-authorized revocation is granted to the governance module
+//     account, so revocation is executable through standard governance
+//     proposals (the gov module signs executed messages with its own address).
 package keeper
 
 import (
@@ -20,18 +23,73 @@ import (
 
 // Keeper manages the DRP evidence module KV store.
 type Keeper struct {
-	cdc      codec.BinaryCodec
-	storeKey storetypes.StoreKey
+	cdc          codec.Codec
+	storeKey     storetypes.StoreKey
+	transientKey storetypes.StoreKey
+	authority    string
 }
 
-func NewKeeper(cdc codec.BinaryCodec, storeKey storetypes.StoreKey) Keeper {
-	return Keeper{cdc: cdc, storeKey: storeKey}
+// NewKeeper creates the evidence keeper. authority is the governance module
+// account address and must be set for revocation checks to be meaningful.
+func NewKeeper(cdc codec.Codec, storeKey, transientKey storetypes.StoreKey, authority string) Keeper {
+	return Keeper{cdc: cdc, storeKey: storeKey, transientKey: transientKey, authority: authority}
 }
 
-// ── Commitment lifecycle ──────────────────────────────────────────────────────
+// GetAuthority returns the address authorized to perform governance actions.
+func (k Keeper) GetAuthority() string { return k.authority }
 
-// AnchorCommitment stores a new evidence commitment.
-// Called by the msg server when MsgAnchorEvidence is processed.
+// ── Params ───────────────────────────────────────────────────────────────────
+
+// SetParams persists module parameters.
+func (k Keeper) SetParams(ctx sdk.Context, p types.Params) error {
+	if p.MaxCommitmentsPerBlock == 0 {
+		return types.ErrBlockLimitExceeded.Wrap("max_commitments_per_block must be positive")
+	}
+	store := ctx.KVStore(k.storeKey)
+	bz, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	store.Set(types.ParamsKey(), bz)
+	return nil
+}
+
+// GetParams returns the persisted params, falling back to defaults when the
+// module store has none (fresh chains, pre-params state).
+func (k Keeper) GetParams(ctx sdk.Context) types.Params {
+	store := ctx.KVStore(k.storeKey)
+	bz := store.Get(types.ParamsKey())
+	if bz == nil {
+		return types.DefaultParams()
+	}
+	var p types.Params
+	if err := json.Unmarshal(bz, &p); err != nil {
+		panic(fmt.Sprintf("evidence keeper: corrupt params: %v", err))
+	}
+	return p
+}
+
+// ── Commitment lifecycle ─────────────────────────────────────────────────────
+
+// HasCommitment reports whether a commitment with this ID exists.
+func (k Keeper) HasCommitment(ctx sdk.Context, id string) bool {
+	return ctx.KVStore(k.storeKey).Has(types.CommitmentKey(id))
+}
+
+// HasCommitmentByCID reports whether any commitment references the CID.
+// Revoked commitments keep their CID, so a revoked CID cannot be re-anchored;
+// that is deliberate — revocation disputes the referenced content.
+func (k Keeper) HasCommitmentByCID(ctx sdk.Context, cid string) bool {
+	store := ctx.KVStore(k.storeKey)
+	prefix := types.CommitmentByCIDKey(cid, "")
+	it := store.Iterator(prefix, sdk.PrefixEndBytes(prefix))
+	defer it.Close()
+	return it.Valid()
+}
+
+// AnchorCommitment stores a new evidence commitment and maintains the
+// subject and CID indexes. Callers must verify the commitment does not
+// already exist (HasCommitment / HasCommitmentByCID) before anchoring.
 func (k Keeper) AnchorCommitment(ctx sdk.Context, c types.EvidenceCommitment) {
 	store := ctx.KVStore(k.storeKey)
 	bz, err := json.Marshal(c)
@@ -39,6 +97,8 @@ func (k Keeper) AnchorCommitment(ctx sdk.Context, c types.EvidenceCommitment) {
 		panic(fmt.Sprintf("evidence keeper: marshal error: %v", err))
 	}
 	store.Set(types.CommitmentKey(c.ID), bz)
+	store.Set(types.CommitmentBySubjectKey(c.Submitter, c.ID), []byte{})
+	store.Set(types.CommitmentByCIDKey(c.CID, c.ID), []byte{})
 }
 
 // GetCommitment retrieves a commitment by ID.
@@ -66,6 +126,27 @@ func (k Keeper) UpdateCommitmentStatus(ctx sdk.Context, id string, status types.
 	return nil
 }
 
+// CountCommitmentsInBlock increments and returns the number of commitments
+// anchored in the current block. The counter lives in the transient store
+// and is discarded at commit; a failed DeliverTx rolls back its increment.
+func (k Keeper) CountCommitmentsInBlock(ctx sdk.Context) uint64 {
+	store := ctx.KVStore(k.transientKey)
+	bz := store.Get(types.BlockCountKey())
+	var count uint64
+	if bz != nil {
+		if err := json.Unmarshal(bz, &count); err != nil {
+			panic(fmt.Sprintf("evidence keeper: corrupt block counter: %v", err))
+		}
+	}
+	count++
+	updated, err := json.Marshal(count)
+	if err != nil {
+		panic(fmt.Sprintf("evidence keeper: marshal error: %v", err))
+	}
+	store.Set(types.BlockCountKey(), updated)
+	return count
+}
+
 // GetAllCommitments returns all commitments for genesis export.
 func (k Keeper) GetAllCommitments(ctx sdk.Context) []types.EvidenceCommitment {
 	store := ctx.KVStore(k.storeKey)
@@ -82,17 +163,55 @@ func (k Keeper) GetAllCommitments(ctx sdk.Context) []types.EvidenceCommitment {
 	return commitments
 }
 
-// ── Genesis ───────────────────────────────────────────────────────────────────
+// GetCommitmentsBySubmitter returns all commitments anchored by an address,
+// ordered by commitment ID.
+func (k Keeper) GetCommitmentsBySubmitter(ctx sdk.Context, subject string) []types.EvidenceCommitment {
+	return k.getCommitmentsByIndex(ctx, types.CommitmentBySubjectKey(subject, ""))
+}
+
+// GetCommitmentsByCID returns all commitments referencing a CID.
+func (k Keeper) GetCommitmentsByCID(ctx sdk.Context, cid string) []types.EvidenceCommitment {
+	return k.getCommitmentsByIndex(ctx, types.CommitmentByCIDKey(cid, ""))
+}
+
+func (k Keeper) getCommitmentsByIndex(ctx sdk.Context, prefix []byte) []types.EvidenceCommitment {
+	store := ctx.KVStore(k.storeKey)
+	it := store.Iterator(prefix, sdk.PrefixEndBytes(prefix))
+	defer it.Close()
+	var commitments []types.EvidenceCommitment
+	for ; it.Valid(); it.Next() {
+		id := string(it.Key()[len(prefix):])
+		if c, found := k.GetCommitment(ctx, id); found {
+			commitments = append(commitments, c)
+		}
+	}
+	return commitments
+}
+
+// ── Genesis ──────────────────────────────────────────────────────────────────
 
 func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) {
+	params := gs.Params
+	if params.MaxCommitmentsPerBlock == 0 {
+		params = types.DefaultParams()
+	}
+	if err := k.SetParams(ctx, params); err != nil {
+		panic(err)
+	}
 	for _, c := range gs.Commitments {
+		if k.HasCommitment(ctx, c.ID) {
+			panic(fmt.Sprintf("evidence keeper: duplicate commitment ID %s in genesis", c.ID))
+		}
+		if k.HasCommitmentByCID(ctx, c.CID) {
+			panic(fmt.Sprintf("evidence keeper: duplicate CID %s in genesis", c.CID))
+		}
 		k.AnchorCommitment(ctx, c)
 	}
 }
 
 func (k Keeper) ExportGenesis(ctx sdk.Context) *types.GenesisState {
 	return &types.GenesisState{
-		Params:      types.DefaultParams(),
+		Params:      k.GetParams(ctx),
 		Commitments: k.GetAllCommitments(ctx),
 	}
 }

@@ -14,6 +14,20 @@ const (
 	CommitmentRevoked CommitmentStatus = 2
 )
 
+// Typed event identifiers emitted by the message server.
+const (
+	EventTypeCommitmentAnchored = "evidence_commitment_anchored"
+	EventTypeCommitmentRevoked  = "evidence_commitment_revoked"
+
+	AttributeKeyCommitmentID = "commitment_id"
+	AttributeKeySubmitter    = "submitter"
+	AttributeKeyAuthority    = "authority"
+	AttributeKeyCID          = "cid"
+	AttributeKeyEvidenceType = "evidence_type"
+	AttributeKeyStatus       = "status"
+	AttributeKeyReason       = "reason"
+)
+
 // EvidenceCommitment is the on-chain record that anchors a piece of off-chain evidence.
 //
 // Privacy invariants:
