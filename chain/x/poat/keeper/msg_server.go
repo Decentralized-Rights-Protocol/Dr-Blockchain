@@ -112,3 +112,68 @@ func (s *msgServer) RevokeActivityProof(goCtx context.Context, msg *types.MsgRev
 	))
 	return &types.MsgRevokeActivityProofResponse{}, nil
 }
+
+// VerifyActivityProof implements Msg/VerifyActivityProof.
+//
+// Authorization: the governance module account is always authorized; params
+// may extend verification rights to a list of trusted verifier addresses.
+// State transition: only pending proofs are verifiable; the decision is final
+// (accepted proofs may later be revoked via MsgRevokeActivityProof).
+func (s *msgServer) VerifyActivityProof(goCtx context.Context, msg *types.MsgVerifyActivityProof) (*types.MsgVerifyActivityProofResponse, error) {
+	if msg == nil {
+		return nil, sdkerrors.ErrInvalidRequest.Wrap("nil message")
+	}
+	if err := msg.ValidateBasic(); err != nil {
+		return nil, err
+	}
+
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	proof, found := s.keeper.GetActivityProof(ctx, msg.ProofID)
+	if !found {
+		return nil, types.ErrProofNotFound
+	}
+	if proof.Status != types.ProofStatusPending {
+		return nil, types.ErrProofNotPending.Wrapf("proof status is %s", proofStatusString(proof.Status))
+	}
+	params := s.keeper.GetParams(ctx)
+	if !params.IsVerifierAllowed(s.keeper.GetAuthority(), msg.Verifier) {
+		return nil, types.ErrUnauthorized.Wrap("verifier is not authorized by governance params")
+	}
+
+	if msg.Accept {
+		proof.Status = types.ProofStatusAccepted
+	} else {
+		proof.Status = types.ProofStatusRejected
+	}
+	proof.UpdatedAt = ctx.BlockTime().UTC()
+	s.keeper.SetActivityProof(ctx, proof)
+
+	decision := "rejected"
+	if msg.Accept {
+		decision = "accepted"
+	}
+	ctx.EventManager().EmitEvent(sdk.NewEvent(
+		"poat_activity_proof_verified",
+		sdk.NewAttribute("proof_id", proof.ID),
+		sdk.NewAttribute("verifier", msg.Verifier),
+		sdk.NewAttribute("decision", decision),
+		sdk.NewAttribute("reason", msg.Reason),
+		sdk.NewAttribute("status", decision),
+	))
+	return &types.MsgVerifyActivityProofResponse{}, nil
+}
+
+func proofStatusString(status types.ProofStatus) string {
+	switch status {
+	case types.ProofStatusPending:
+		return "pending"
+	case types.ProofStatusAccepted:
+		return "accepted"
+	case types.ProofStatusRejected:
+		return "rejected"
+	case types.ProofStatusRevoked:
+		return "revoked"
+	default:
+		return "unknown"
+	}
+}

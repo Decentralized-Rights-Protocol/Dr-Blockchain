@@ -20,6 +20,10 @@ type Params struct {
 	// AllowedProofTypes is the set of accepted proof type strings.
 	// An empty slice means all types are accepted (open during early development).
 	AllowedProofTypes []string `json:"allowed_proof_types"`
+	// AllowedVerifiers lists addresses authorized to accept or reject proofs.
+	// The governance authority is always authorized; this list extends that
+	// with additional trusted verifiers registered through governance.
+	AllowedVerifiers []string `json:"allowed_verifiers"`
 }
 
 // DefaultParams returns safe defaults for the PoAT module.
@@ -27,6 +31,7 @@ func DefaultParams() Params {
 	return Params{
 		MaxProofsPerBlock: 100,
 		AllowedProofTypes: []string{},
+		AllowedVerifiers:  []string{},
 	}
 }
 
@@ -39,6 +44,21 @@ func (p Params) IsProofTypeAllowed(proofType string) bool {
 	}
 	for _, allowed := range p.AllowedProofTypes {
 		if allowed == proofType {
+			return true
+		}
+	}
+	return false
+}
+
+// IsVerifierAllowed reports whether the address may verify proofs. The
+// governance authority is always authorized; a non-empty list extends
+// verification rights to the listed addresses.
+func (p Params) IsVerifierAllowed(authority, verifier string) bool {
+	if verifier == authority {
+		return true
+	}
+	for _, allowed := range p.AllowedVerifiers {
+		if allowed == verifier {
 			return true
 		}
 	}
@@ -58,6 +78,11 @@ func DefaultGenesis() *GenesisState {
 func (gs GenesisState) Validate() error {
 	if gs.Params.MaxProofsPerBlock == 0 {
 		return ErrBlockLimitExceeded.Wrap("max_proofs_per_block must be positive")
+	}
+	for _, verifier := range gs.Params.AllowedVerifiers {
+		if _, err := sdk.AccAddressFromBech32(verifier); err != nil {
+			return ErrUnauthorized.Wrapf("invalid allowed_verifiers entry %q: %v", verifier, err)
+		}
 	}
 	seen := make(map[string]bool)
 	for _, p := range gs.Proofs {

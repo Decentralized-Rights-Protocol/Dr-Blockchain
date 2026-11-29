@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/client/tx"
@@ -19,7 +21,7 @@ func GetTxCmd() *cobra.Command {
 		SuggestionsMinimumDistance: 2,
 		RunE:                       client.ValidateCmd,
 	}
-	cmd.AddCommand(NewSubmitActivityProofCmd(), NewRevokeActivityProofCmd())
+	cmd.AddCommand(NewSubmitActivityProofCmd(), NewRevokeActivityProofCmd(), NewVerifyActivityProofCmd())
 	return cmd
 }
 
@@ -31,8 +33,8 @@ func NewSubmitActivityProofCmd() *cobra.Command {
 		"submit [submitter] [commitment-cid] [proof-type] [metadata-hash]",
 		"Submit an activity proof commitment (CIDv1 + SHA-256 metadata hash)",
 		4,
-		func(args []string) sdk.Msg {
-			return types.NewMsgSubmitActivityProof(args[0], args[1], args[2], args[3])
+		func(args []string) (sdk.Msg, error) {
+			return types.NewMsgSubmitActivityProof(args[0], args[1], args[2], args[3]), nil
 		},
 	)
 }
@@ -44,13 +46,35 @@ func NewRevokeActivityProofCmd() *cobra.Command {
 		"revoke [authority] [proof-id] [reason]",
 		"Revoke an activity proof",
 		3,
-		func(args []string) sdk.Msg {
-			return types.NewMsgRevokeActivityProof(args[0], args[1], args[2])
+		func(args []string) (sdk.Msg, error) {
+			return types.NewMsgRevokeActivityProof(args[0], args[1], args[2]), nil
 		},
 	)
 }
 
-func newTxCmd(use, short string, count int, makeMsg func([]string) sdk.Msg) *cobra.Command {
+// NewVerifyActivityProofCmd accepts or rejects a pending activity proof.
+// Only the governance authority or governance-approved verifiers may verify.
+func NewVerifyActivityProofCmd() *cobra.Command {
+	return newTxCmd(
+		"verify [verifier] [proof-id] [accept|reject] [reason]",
+		"Accept or reject a pending activity proof",
+		4,
+		func(args []string) (sdk.Msg, error) {
+			var accept bool
+			switch args[2] {
+			case "accept":
+				accept = true
+			case "reject":
+				accept = false
+			default:
+				return nil, fmt.Errorf("decision must be accept or reject, got %q", args[2])
+			}
+			return types.NewMsgVerifyActivityProof(args[0], args[1], accept, args[3]), nil
+		},
+	)
+}
+
+func newTxCmd(use, short string, count int, makeMsg func([]string) (sdk.Msg, error)) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
@@ -60,7 +84,10 @@ func newTxCmd(use, short string, count int, makeMsg func([]string) sdk.Msg) *cob
 			if err != nil {
 				return err
 			}
-			msg := makeMsg(args)
+			msg, err := makeMsg(args)
+			if err != nil {
+				return err
+			}
 			if err := msg.ValidateBasic(); err != nil {
 				return err
 			}

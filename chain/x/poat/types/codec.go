@@ -21,10 +21,11 @@ func init() {
 func RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgSubmitActivityProof{}, "poat/SubmitActivityProof", nil)
 	cdc.RegisterConcrete(&MsgRevokeActivityProof{}, "poat/RevokeActivityProof", nil)
+	cdc.RegisterConcrete(&MsgVerifyActivityProof{}, "poat/VerifyActivityProof", nil)
 }
 
 // RegisterInterfaces registers PoAT messages with the Cosmos SDK interface registry.
 func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
-	registry.RegisterImplementations((*sdk.Msg)(nil), &MsgSubmitActivityProof{}, &MsgRevokeActivityProof{})
+	registry.RegisterImplementations((*sdk.Msg)(nil), &MsgSubmitActivityProof{}, &MsgRevokeActivityProof{}, &MsgVerifyActivityProof{})
 	msgservice.RegisterMsgServiceDesc(registry, &_Msg_serviceDesc)
 }

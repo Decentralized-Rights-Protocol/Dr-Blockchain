@@ -187,3 +187,82 @@ func TestQueryServerParamsAndRecord(t *testing.T) {
 		t.Fatal("empty id query accepted")
 	}
 }
+
+func submitPendingProof(t *testing.T, ctx sdk.Context, server types.MsgServer) string {
+	t.Helper()
+	msg := types.NewMsgSubmitActivityProof(validAddr, validCID, "education", validHash)
+	if _, err := server.SubmitActivityProof(sdk.WrapSDKContext(ctx), msg); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	return types.BuildProofID(validAddr, validCID, validHash)
+}
+
+func TestVerifyActivityProofByGovernance(t *testing.T) {
+	ctx, k := newTestContext(t, 1)
+	server := NewMsgServerImpl(k)
+	proofID := submitPendingProof(t, ctx, server)
+
+	accept := types.NewMsgVerifyActivityProof(govAuthority, proofID, true, "contribution confirmed")
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), accept); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	proof, found := k.GetActivityProof(ctx, proofID)
+	if !found || proof.Status != types.ProofStatusAccepted {
+		t.Fatalf("expected accepted proof, got %+v", proof)
+	}
+
+	reject := types.NewMsgVerifyActivityProof(govAuthority, proofID, false, "second opinion")
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), reject); err == nil {
+		t.Fatal("re-verifying an accepted proof must fail")
+	}
+}
+
+func TestVerifyActivityProofRejectPath(t *testing.T) {
+	ctx, k := newTestContext(t, 1)
+	server := NewMsgServerImpl(k)
+	proofID := submitPendingProof(t, ctx, server)
+
+	reject := types.NewMsgVerifyActivityProof(govAuthority, proofID, false, "metadata mismatch")
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), reject); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	proof, _ := k.GetActivityProof(ctx, proofID)
+	if proof.Status != types.ProofStatusRejected {
+		t.Fatalf("expected rejected proof, got %+v", proof)
+	}
+}
+
+func TestVerifyActivityProofAuthorization(t *testing.T) {
+	ctx, k := newTestContext(t, 1)
+	server := NewMsgServerImpl(k)
+	proofID := submitPendingProof(t, ctx, server)
+
+	stranger := types.NewMsgVerifyActivityProof(secondAddr, proofID, true, "self verification")
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), stranger); err == nil {
+		t.Fatal("unauthorized verifier must be rejected")
+	}
+
+	params := k.GetParams(ctx)
+	params.AllowedVerifiers = []string{secondAddr}
+	if err := k.SetParams(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), stranger); err != nil {
+		t.Fatalf("allow-listed verifier must be accepted: %v", err)
+	}
+}
+
+func TestVerifyActivityProofNotFoundAndValidation(t *testing.T) {
+	ctx, k := newTestContext(t, 1)
+	server := NewMsgServerImpl(k)
+
+	missing := types.NewMsgVerifyActivityProof(govAuthority, validHash, true, "no such proof")
+	if _, err := server.VerifyActivityProof(sdk.WrapSDKContext(ctx), missing); err == nil {
+		t.Fatal("verifying a missing proof must fail")
+	}
+
+	badReason := types.NewMsgVerifyActivityProof(govAuthority, validHash, true, "")
+	if err := badReason.ValidateBasic(); err == nil {
+		t.Fatal("empty reason must fail ValidateBasic")
+	}
+}
