@@ -18,10 +18,12 @@ var base32NoPadding = base32.StdEncoding.WithPadding(base32.NoPadding)
 const (
 	TypeMsgSubmitActivityProof = "submit_activity_proof"
 	TypeMsgRevokeActivityProof = "revoke_activity_proof"
+	TypeMsgVerifyActivityProof = "verify_activity_proof"
 )
 
 var _ sdk.Msg = &MsgSubmitActivityProof{}
 var _ sdk.Msg = &MsgRevokeActivityProof{}
+var _ sdk.Msg = &MsgVerifyActivityProof{}
 
 func NewMsgSubmitActivityProof(submitter, cid, proofType, metaHash string) *MsgSubmitActivityProof {
 	return &MsgSubmitActivityProof{
@@ -81,6 +83,42 @@ func (msg *MsgRevokeActivityProof) GetSigners() []sdk.AccAddress {
 func (msg *MsgRevokeActivityProof) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(msg.Authority); err != nil {
 		return sdkerrors.ErrInvalidAddress.Wrapf("invalid authority address: %s", err)
+	}
+	if len(msg.ProofID) != 64 {
+		return sdkerrors.ErrInvalidRequest.Wrap("proof_id must be a 32-byte hexadecimal identifier")
+	}
+	if _, err := hex.DecodeString(msg.ProofID); err != nil {
+		return sdkerrors.ErrInvalidRequest.Wrap("proof_id must be hexadecimal")
+	}
+	if len(strings.TrimSpace(msg.Reason)) == 0 || len(msg.Reason) > 256 {
+		return sdkerrors.ErrInvalidRequest.Wrap("reason must contain 1 to 256 bytes")
+	}
+	return nil
+}
+
+func NewMsgVerifyActivityProof(verifier, proofID string, accept bool, reason string) *MsgVerifyActivityProof {
+	return &MsgVerifyActivityProof{
+		Verifier: verifier,
+		ProofID:  proofID,
+		Accept:   accept,
+		Reason:   reason,
+	}
+}
+
+func (msg *MsgVerifyActivityProof) Route() string { return RouterKey }
+func (msg *MsgVerifyActivityProof) Type() string  { return TypeMsgVerifyActivityProof }
+
+func (msg *MsgVerifyActivityProof) GetSigners() []sdk.AccAddress {
+	addr, err := sdk.AccAddressFromBech32(msg.Verifier)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{addr}
+}
+
+func (msg *MsgVerifyActivityProof) ValidateBasic() error {
+	if _, err := sdk.AccAddressFromBech32(msg.Verifier); err != nil {
+		return sdkerrors.ErrInvalidAddress.Wrapf("invalid verifier address: %s", err)
 	}
 	if len(msg.ProofID) != 64 {
 		return sdkerrors.ErrInvalidRequest.Wrap("proof_id must be a 32-byte hexadecimal identifier")

@@ -13,6 +13,7 @@ service Msg {
   option (cosmos.msg.v1.service) = true;
   rpc SubmitActivityProof(MsgSubmitActivityProof) returns (MsgSubmitActivityProofResponse);
   rpc RevokeActivityProof(MsgRevokeActivityProof) returns (MsgRevokeActivityProofResponse);
+  rpc VerifyActivityProof(MsgVerifyActivityProof) returns (MsgVerifyActivityProofResponse);
 }
 
 message MsgSubmitActivityProof {
@@ -29,6 +30,14 @@ message MsgRevokeActivityProof {
   string reason = 3 [(gogoproto.customname) = "Reason", (gogoproto.jsontag) = "reason"];
 }
 message MsgRevokeActivityProofResponse {}
+
+message MsgVerifyActivityProof {
+  string verifier = 1 [(gogoproto.customname) = "Verifier", (gogoproto.jsontag) = "verifier"];
+  string proof_id = 2 [(gogoproto.customname) = "ProofID", (gogoproto.jsontag) = "proof_id"];
+  bool accept = 3;
+  string reason = 4 [(gogoproto.customname) = "Reason", (gogoproto.jsontag) = "reason"];
+}
+message MsgVerifyActivityProofResponse {}
 
 // Opaque JSON scaffolding: records retain the existing keeper JSON format.
 // Params is intentionally unimplemented: genesis parameters are not persisted.

@@ -11,4 +11,5 @@ var (
 	ErrBlockLimitExceeded = sdkerrors.Register(ModuleName, 6, "per-block proof limit exceeded")
 	ErrAlreadyRevoked     = sdkerrors.Register(ModuleName, 7, "activity proof is already revoked")
 	ErrInvalidHash        = sdkerrors.Register(ModuleName, 8, "metadata_hash is not a valid SHA-256 hex digest")
+	ErrProofNotPending    = sdkerrors.Register(ModuleName, 9, "activity proof is not pending verification")
 )
