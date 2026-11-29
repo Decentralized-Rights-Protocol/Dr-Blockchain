@@ -16,6 +16,7 @@ import (
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
 
+	"github.com/decentralized-rights-protocol/drp/chain/x/trust/client/cli"
 	"github.com/decentralized-rights-protocol/drp/chain/x/trust/keeper"
 	"github.com/decentralized-rights-protocol/drp/chain/x/trust/types"
 )
@@ -45,8 +46,8 @@ func (AppModuleBasic) RegisterGRPCGatewayRoutes(ctx client.Context, mux *runtime
 		panic(err)
 	}
 }
-func (AppModuleBasic) GetTxCmd() *cobra.Command    { return nil }
-func (AppModuleBasic) GetQueryCmd() *cobra.Command { return nil }
+func (AppModuleBasic) GetTxCmd() *cobra.Command    { return cli.GetTxCmd() }
+func (AppModuleBasic) GetQueryCmd() *cobra.Command { return cli.GetQueryCmd() }
 
 type AppModule struct {
 	AppModuleBasic
@@ -58,11 +59,9 @@ func NewAppModule(cdc codec.Codec, k keeper.Keeper) AppModule { return AppModule
 func (AppModule) Name() string                                { return types.ModuleName }
 func (AppModule) RegisterInvariants(_ sdk.InvariantRegistry)  {}
 
-// RegisterServices exposes real protobuf routes while mutations remain disabled.
-// Authorization, verification and state-transition handlers must be specified
-// before enabling this module in the application.
+// RegisterServices exposes the trust transaction and query services.
 func (am AppModule) RegisterServices(cfg module.Configurator) {
-	types.RegisterMsgServer(cfg.MsgServer(), &types.UnimplementedMsgServer{})
+	types.RegisterMsgServer(cfg.MsgServer(), keeper.NewMsgServerImpl(am.keeper))
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQueryServer(am.keeper))
 }
 func (AppModule) ConsensusVersion() uint64                       { return 1 }

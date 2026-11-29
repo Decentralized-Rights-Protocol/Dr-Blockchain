@@ -18,19 +18,47 @@ const (
 
 	// QuerierRoute is the querier route key.
 	QuerierRoute = ModuleName
+
+	// TStoreKey is the transient store key holding per-block proof counters.
+	// Transient stores are discarded at commit, so the counter never leaks
+	// into persisted state and a failed DeliverTx rolls back its increment.
+	TStoreKey = ModuleName + "-block"
 )
 
-// Key prefixes for the PoAT KV store.
-// Using explicit byte prefixes keeps the store layout stable and auditable.
 var (
 	// KeyPrefixProof is the prefix for activity proof records.
 	KeyPrefixProof = []byte{0x01}
 
 	// KeyPrefixProofBySubmitter is a secondary index (submitter → proof IDs).
 	KeyPrefixProofBySubmitter = []byte{0x02}
+
+	// KeyPrefixParams is the prefix under which module params are persisted.
+	KeyPrefixParams = []byte{0x03}
+
+	// KeyPrefixBlockCount is the transient-store key for the per-block counter.
+	KeyPrefixBlockCount = []byte{0x04}
 )
 
 // ActivityProofKey returns the store key for a given proof ID.
 func ActivityProofKey(proofID string) []byte {
 	return append(KeyPrefixProof, []byte(proofID)...)
+}
+
+// ActivityProofBySubmitterKey builds the (submitter, proofID) index key. The
+// submitter is length-prefixed so composite keys stay unambiguous.
+func ActivityProofBySubmitterKey(submitter, proofID string) []byte {
+	key := KeyPrefixProofBySubmitter
+	key = append(key, byte(len(submitter)))
+	key = append(key, []byte(submitter)...)
+	return append(key, []byte(proofID)...)
+}
+
+// ParamsKey returns the store key under which module params are persisted.
+func ParamsKey() []byte {
+	return KeyPrefixParams
+}
+
+// BlockCountKey returns the transient-store key for the per-block counter.
+func BlockCountKey() []byte {
+	return KeyPrefixBlockCount
 }

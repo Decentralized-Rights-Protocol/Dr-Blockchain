@@ -19,6 +19,7 @@ const (
 var (
 	KeyPrefixProposal   = []byte{0x01}
 	KeyPrefixProposalID = []byte{0x02}
+	KeyPrefixParams     = []byte{0x03}
 )
 
 func ProposalKey(id uint64) []byte {
@@ -32,4 +33,9 @@ func ProposalKey(id uint64) []byte {
 	bz[6] = byte(id >> 8)
 	bz[7] = byte(id)
 	return append(KeyPrefixProposal, bz...)
+}
+
+// ParamsKey returns the store key under which module params are persisted.
+func ParamsKey() []byte {
+	return KeyPrefixParams
 }
