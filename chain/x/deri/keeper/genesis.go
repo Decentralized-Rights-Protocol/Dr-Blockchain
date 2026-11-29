@@ -28,10 +28,12 @@ func (k Keeper) InitGenesis(ctx sdk.Context, state *types.GenesisState) {
 		}
 	}
 	for _, record := range state.MintHistory {
-		k.setMintRecord(ctx, record.Height, record)
+		address, _ := sdk.AccAddressFromBech32(record.To)
+		k.setMintRecord(ctx, record.Height, address, record)
 	}
 	for _, record := range state.BurnHistory {
-		k.setBurnRecord(ctx, record.Height, record)
+		address, _ := sdk.AccAddressFromBech32(record.From)
+		k.setBurnRecord(ctx, record.Height, address, record)
 	}
 }
 

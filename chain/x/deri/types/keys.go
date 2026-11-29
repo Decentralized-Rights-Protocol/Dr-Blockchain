@@ -14,6 +14,9 @@ const (
 
 	// MemStoreKey is the memory store key for the deri module
 	MemStoreKey = "mem_deri"
+
+	// TStoreKey is the transient store key for per-block mint accounting
+	TStoreKey = ModuleName + "-block"
 )
 
 // KVStore key prefixes
@@ -32,6 +35,9 @@ var (
 
 	// KeyPrefixBurnHistory stores the burn history for auditing
 	KeyPrefixBurnHistory = []byte{0x05}
+
+	// KeyPrefixBlockMintCount tracks the per-block minted amount (transient)
+	KeyPrefixBlockMintCount = []byte{0x01}
 )
 
 // GetBalanceKey returns the key for an account's balance
@@ -49,12 +55,22 @@ func GetParamsKey() []byte {
 	return KeyPrefixParams
 }
 
-// GetMintHistoryKey returns the key for mint history at a specific height
-func GetMintHistoryKey(height int64) []byte {
-	return append(KeyPrefixMintHistory, sdk.Uint64ToBigEndian(uint64(height))...)
+// GetMintHistoryKey returns the key for a mint history record at a specific
+// height for a given recipient, so multiple mints in one block coexist.
+func GetMintHistoryKey(height int64, to sdk.AccAddress) []byte {
+	key := append(KeyPrefixMintHistory, sdk.Uint64ToBigEndian(uint64(height))...)
+	return append(key, to.Bytes()...)
 }
 
-// GetBurnHistoryKey returns the key for burn history at a specific height
-func GetBurnHistoryKey(height int64) []byte {
-	return append(KeyPrefixBurnHistory, sdk.Uint64ToBigEndian(uint64(height))...)
+// GetBurnHistoryKey returns the key for a burn history record at a specific
+// height for a given source, so multiple burns in one block coexist.
+func GetBurnHistoryKey(height int64, from sdk.AccAddress) []byte {
+	key := append(KeyPrefixBurnHistory, sdk.Uint64ToBigEndian(uint64(height))...)
+	return append(key, from.Bytes()...)
+}
+
+// GetBlockMintCountKey returns the transient key tracking total $DeRi minted
+// during the current block.
+func GetBlockMintCountKey() []byte {
+	return KeyPrefixBlockMintCount
 }

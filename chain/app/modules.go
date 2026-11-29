@@ -23,6 +23,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/upgrade"
 	upgradeclient "github.com/cosmos/cosmos-sdk/x/upgrade/client"
 
+	derimodule "github.com/decentralized-rights-protocol/drp/chain/x/deri"
 	evidencemodule "github.com/decentralized-rights-protocol/drp/chain/x/evidence"
 	poatmodule "github.com/decentralized-rights-protocol/drp/chain/x/poat"
 	postmodule "github.com/decentralized-rights-protocol/drp/chain/x/post"
@@ -54,6 +55,7 @@ var ModuleBasics = module.NewBasicManager(
 	authzmodule.AppModuleBasic{},
 	upgrade.AppModuleBasic{},
 	vestingmodule.AppModuleBasic{},
+	derimodule.AppModuleBasic{},
 	poatmodule.AppModuleBasic{},
 	postmodule.AppModuleBasic{},
 	rightsmodule.AppModuleBasic{},

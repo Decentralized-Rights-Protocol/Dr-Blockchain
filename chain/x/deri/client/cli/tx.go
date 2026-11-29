@@ -23,7 +23,7 @@ func NewTransferCmd() *cobra.Command {
 }
 
 func NewMintCmd() *cobra.Command {
-	return newTxCmd("mint [to] [amount] [reason] [signer]", "Mint $DeRi tokens (disabled pending authority policy)", 4, func(args []string) sdk.Msg {
+	return newTxCmd("mint [to] [amount] [reason] [signer]", "Mint $DeRi tokens (governance authority only)", 4, func(args []string) sdk.Msg {
 		return types.NewMsgMint(args[0], args[1], args[2], args[3])
 	})
 }
