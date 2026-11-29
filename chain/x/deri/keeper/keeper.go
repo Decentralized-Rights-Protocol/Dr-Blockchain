@@ -13,19 +13,30 @@ import (
 
 // Keeper defines the keeper for the deri module
 type Keeper struct {
-	cdc      codec.BinaryCodec
-	storeKey storetypes.StoreKey
+	cdc          codec.BinaryCodec
+	storeKey     storetypes.StoreKey
+	transientKey storetypes.StoreKey
+	authority    string
 }
 
 // NewKeeper creates a new Keeper instance
-func NewKeeper(cdc codec.BinaryCodec, storeKey storetypes.StoreKey) *Keeper {
-	return &Keeper{cdc: cdc, storeKey: storeKey}
+func NewKeeper(cdc codec.BinaryCodec, storeKey, transientKey storetypes.StoreKey, authority string) Keeper {
+	return Keeper{cdc: cdc, storeKey: storeKey, transientKey: transientKey, authority: authority}
 }
 
-// IsAuthorizedMinter fails closed until an explicit, reviewed authority policy
-// and execution path exist. A signer naming a module account is not authority.
-func (k Keeper) IsAuthorizedMinter(_ sdk.Context, _ sdk.AccAddress) bool {
-	return false
+// GetAuthority returns the governance authority address permitted to mint.
+func (k Keeper) GetAuthority() string {
+	return k.authority
+}
+
+// IsAuthorizedMinter authorizes minting exclusively through governance: the
+// signer must be the governance module account, which only executes messages
+// approved through the v1 proposal cycle. An unset authority fails closed.
+func (k Keeper) IsAuthorizedMinter(_ sdk.Context, signer sdk.AccAddress) bool {
+	if k.authority == "" || signer.Empty() {
+		return false
+	}
+	return signer.String() == k.authority
 }
 
 // Logger returns a module-specific logger
@@ -155,9 +166,12 @@ func (k Keeper) Mint(ctx sdk.Context, to sdk.AccAddress, amount sdk.Int, reason 
 		return err
 	}
 
-	// Check emission limits
+	// Check emission limit for the individual mint
 	if amount.GT(sdk.NewInt(params.MaxPerBlock)) {
-		return fmt.Errorf("mint amount exceeds per-block limit: %s > %d", amount, params.MaxPerBlock)
+		return types.ErrBlockLimitExceeded
+	}
+	if err := k.addMintedThisBlock(ctx, amount, params.MaxPerBlock); err != nil {
+		return err
 	}
 
 	// Add to account balance
@@ -181,7 +195,7 @@ func (k Keeper) Mint(ctx sdk.Context, to sdk.AccAddress, amount sdk.Int, reason 
 		Reason:    reason,
 		Timestamp: ctx.BlockTime().Unix(),
 	}
-	k.setMintRecord(ctx, height, mintRecord)
+	k.setMintRecord(ctx, height, to, mintRecord)
 
 	k.Logger(ctx).Info("minted tokens", "to", to, "amount", amount, "reason", reason)
 	return nil
@@ -193,7 +207,7 @@ func (k Keeper) Burn(ctx sdk.Context, from sdk.AccAddress, amount sdk.Int, reaso
 		return fmt.Errorf("burn amount must be positive")
 	}
 	if k.GetTotalSupply(ctx).LT(amount) {
-		return fmt.Errorf("burn exceeds total supply")
+		return types.ErrBurnExceedsSupply
 	}
 	// Subtract from account balance
 	if err := k.SubtractBalance(ctx, from, amount); err != nil {
@@ -216,7 +230,7 @@ func (k Keeper) Burn(ctx sdk.Context, from sdk.AccAddress, amount sdk.Int, reaso
 		Reason:    reason,
 		Timestamp: ctx.BlockTime().Unix(),
 	}
-	k.setBurnRecord(ctx, height, burnRecord)
+	k.setBurnRecord(ctx, height, from, burnRecord)
 
 	k.Logger(ctx).Info("burned tokens", "from", from, "amount", amount, "reason", reason)
 	return nil
@@ -242,25 +256,58 @@ func (k Keeper) Transfer(ctx sdk.Context, from, to sdk.AccAddress, amount sdk.In
 }
 
 // setMintRecord stores a mint record
-func (k Keeper) setMintRecord(ctx sdk.Context, height int64, record types.MintRecord) {
+func (k Keeper) setMintRecord(ctx sdk.Context, height int64, to sdk.AccAddress, record types.MintRecord) {
 	store := ctx.KVStore(k.storeKey)
 	bz, err := k.cdc.Marshal(&record)
 	if err != nil {
 		k.Logger(ctx).Error("failed to marshal mint record", "error", err)
 		return
 	}
-	store.Set(types.GetMintHistoryKey(height), bz)
+	store.Set(types.GetMintHistoryKey(height, to), bz)
 }
 
 // setBurnRecord stores a burn record
-func (k Keeper) setBurnRecord(ctx sdk.Context, height int64, record types.BurnRecord) {
+func (k Keeper) setBurnRecord(ctx sdk.Context, height int64, from sdk.AccAddress, record types.BurnRecord) {
 	store := ctx.KVStore(k.storeKey)
 	bz, err := k.cdc.Marshal(&record)
 	if err != nil {
 		k.Logger(ctx).Error("failed to marshal burn record", "error", err)
 		return
 	}
-	store.Set(types.GetBurnHistoryKey(height), bz)
+	store.Set(types.GetBurnHistoryKey(height, from), bz)
+}
+
+// getMintedThisBlock reads the per-block minted amount from the transient store.
+func (k Keeper) getMintedThisBlock(ctx sdk.Context) sdk.Int {
+	store := ctx.KVStore(k.transientKey)
+	bz := store.Get(types.GetBlockMintCountKey())
+	if bz == nil {
+		return sdk.ZeroInt()
+	}
+	var total sdk.Int
+	if err := total.Unmarshal(bz); err != nil {
+		k.Logger(ctx).Error("failed to unmarshal block mint count", "error", err)
+		return sdk.ZeroInt()
+	}
+	return total
+}
+
+// addMintedThisBlock accumulates the minted amount for the current block and
+// enforces MaxPerBlock across all mints in the block, not just per message.
+// The counter lives in the transient store, so a failed DeliverTx rolls it
+// back and it resets on every block.
+func (k Keeper) addMintedThisBlock(ctx sdk.Context, amount sdk.Int, maxPerBlock int64) error {
+	minted := k.getMintedThisBlock(ctx)
+	if minted.Add(amount).GT(sdk.NewInt(maxPerBlock)) {
+		return types.ErrBlockLimitExceeded
+	}
+	store := ctx.KVStore(k.transientKey)
+	bz, err := minted.Add(amount).Marshal()
+	if err != nil {
+		return err
+	}
+	store.Set(types.GetBlockMintCountKey(), bz)
+	return nil
 }
 
 // CalculateReward calculates a reward using the deterministic formula

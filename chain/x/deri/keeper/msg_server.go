@@ -99,6 +99,14 @@ func (s msgServer) Mint(goCtx context.Context, msg *types.MsgMint) (*types.MsgMi
 		return nil, err
 	}
 
+	ctx.EventManager().EmitEvent(sdk.NewEvent(
+		"deri_mint",
+		sdk.NewAttribute("to", msg.To),
+		sdk.NewAttribute("amount", msg.Amount),
+		sdk.NewAttribute("signer", msg.Signer),
+		sdk.NewAttribute("reason", msg.Reason),
+	))
+
 	return &types.MsgMintResponse{
 		Success:      true,
 		Error:        "",
@@ -132,6 +140,13 @@ func (s msgServer) Burn(goCtx context.Context, msg *types.MsgBurn) (*types.MsgBu
 	if err := s.Keeper.Burn(ctx, from, amount, msg.Reason); err != nil {
 		return nil, err
 	}
+
+	ctx.EventManager().EmitEvent(sdk.NewEvent(
+		"deri_burn",
+		sdk.NewAttribute("from", msg.From),
+		sdk.NewAttribute("amount", msg.Amount),
+		sdk.NewAttribute("reason", msg.Reason),
+	))
 
 	return &types.MsgBurnResponse{
 		Success:      true,

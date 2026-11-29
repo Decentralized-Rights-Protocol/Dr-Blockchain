@@ -14,14 +14,62 @@ import (
 
 // Keeper manages the PoST module KV store.
 type Keeper struct {
-	cdc      codec.BinaryCodec
-	storeKey storetypes.StoreKey
+	cdc       codec.BinaryCodec
+	storeKey  storetypes.StoreKey
+	authority string
 }
 
-func NewKeeper(cdc codec.BinaryCodec, storeKey storetypes.StoreKey) Keeper {
-	return Keeper{cdc: cdc, storeKey: storeKey}
+// NewKeeper creates a new PoST keeper. authority is the governance module
+// account address used as the default issuer and revocation authority.
+func NewKeeper(cdc codec.BinaryCodec, storeKey storetypes.StoreKey, authority string) Keeper {
+	return Keeper{cdc: cdc, storeKey: storeKey, authority: authority}
 }
 
+// GetAuthority returns the governance module account address.
+func (k Keeper) GetAuthority() string { return k.authority }
+
+// ─── Params ──────────────────────────────────────────────────────────────────
+
+// SetParams persists module parameters.
+func (k Keeper) SetParams(ctx sdk.Context, p types.Params) error {
+	store := ctx.KVStore(k.storeKey)
+	bz, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	store.Set(types.ParamsKey(), bz)
+	return nil
+}
+
+// GetParams returns the persisted params, falling back to defaults when the
+// module store has none (fresh chains, pre-params state).
+func (k Keeper) GetParams(ctx sdk.Context) types.Params {
+	store := ctx.KVStore(k.storeKey)
+	bz := store.Get(types.ParamsKey())
+	if bz == nil {
+		return types.DefaultParams()
+	}
+	var p types.Params
+	if err := json.Unmarshal(bz, &p); err != nil {
+		panic(fmt.Sprintf("post keeper: corrupt params: %v", err))
+	}
+	return p
+}
+
+// IsAuthorizedIssuer reports whether the address may issue status records:
+// any address in the params allow-list, or the governance module account
+// when no allow-list is configured.
+func (k Keeper) IsAuthorizedIssuer(ctx sdk.Context, issuer string) bool {
+	params := k.GetParams(ctx)
+	if len(params.AllowedIssuers) == 0 {
+		return issuer == k.authority
+	}
+	return params.IsIssuerAllowed(issuer)
+}
+
+// ─── Status Record CRUD ──────────────────────────────────────────────────────
+
+// SetStatusRecord stores a status record and maintains the subject index.
 func (k Keeper) SetStatusRecord(ctx sdk.Context, record types.StatusRecord) {
 	store := ctx.KVStore(k.storeKey)
 	bz, err := json.Marshal(record)
@@ -29,8 +77,10 @@ func (k Keeper) SetStatusRecord(ctx sdk.Context, record types.StatusRecord) {
 		panic(fmt.Sprintf("post keeper: marshal error: %v", err))
 	}
 	store.Set(types.StatusRecordKey(record.ID), bz)
+	store.Set(types.StatusRecordBySubjectKey(record.Subject, record.ID), []byte{})
 }
 
+// GetStatusRecord retrieves a status record by ID.
 func (k Keeper) GetStatusRecord(ctx sdk.Context, id string) (types.StatusRecord, bool) {
 	store := ctx.KVStore(k.storeKey)
 	bz := store.Get(types.StatusRecordKey(id))
@@ -44,6 +94,30 @@ func (k Keeper) GetStatusRecord(ctx sdk.Context, id string) (types.StatusRecord,
 	return r, true
 }
 
+// HasStatusRecord reports whether a record with this ID exists.
+func (k Keeper) HasStatusRecord(ctx sdk.Context, id string) bool {
+	return ctx.KVStore(k.storeKey).Has(types.StatusRecordKey(id))
+}
+
+// GetRecordsBySubject returns all status records issued for a subject,
+// ordered by record ID.
+func (k Keeper) GetRecordsBySubject(ctx sdk.Context, subject string) []types.StatusRecord {
+	store := ctx.KVStore(k.storeKey)
+	prefix := types.StatusRecordBySubjectKey(subject, "")
+	it := store.Iterator(prefix, sdk.PrefixEndBytes(prefix))
+	defer it.Close()
+
+	var records []types.StatusRecord
+	for ; it.Valid(); it.Next() {
+		recordID := string(it.Key()[len(prefix):])
+		if record, found := k.GetStatusRecord(ctx, recordID); found {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// GetAllRecords returns all status records for genesis export.
 func (k Keeper) GetAllRecords(ctx sdk.Context) []types.StatusRecord {
 	store := ctx.KVStore(k.storeKey)
 	it := sdk.KVStorePrefixIterator(store, types.KeyPrefixStatus)
@@ -59,15 +133,26 @@ func (k Keeper) GetAllRecords(ctx sdk.Context) []types.StatusRecord {
 	return records
 }
 
+// ─── Genesis support ─────────────────────────────────────────────────────────
+
+// InitGenesis loads the module state from a genesis state. Inconsistent
+// genesis data (duplicate record IDs) aborts initialization.
 func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) {
+	if err := k.SetParams(ctx, gs.Params); err != nil {
+		panic(err)
+	}
 	for _, r := range gs.Records {
+		if k.HasStatusRecord(ctx, r.ID) {
+			panic(fmt.Sprintf("post keeper: duplicate record ID %s in genesis", r.ID))
+		}
 		k.SetStatusRecord(ctx, r)
 	}
 }
 
+// ExportGenesis exports the module state for genesis serialisation.
 func (k Keeper) ExportGenesis(ctx sdk.Context) *types.GenesisState {
 	return &types.GenesisState{
-		Params:  types.DefaultParams(),
+		Params:  k.GetParams(ctx),
 		Records: k.GetAllRecords(ctx),
 	}
 }

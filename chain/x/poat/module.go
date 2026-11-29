@@ -24,6 +24,7 @@ import (
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
 
+	"github.com/decentralized-rights-protocol/drp/chain/x/poat/client/cli"
 	"github.com/decentralized-rights-protocol/drp/chain/x/poat/keeper"
 	"github.com/decentralized-rights-protocol/drp/chain/x/poat/types"
 )
@@ -63,8 +64,8 @@ func (AppModuleBasic) RegisterGRPCGatewayRoutes(ctx client.Context, mux *runtime
 		panic(err)
 	}
 }
-func (AppModuleBasic) GetTxCmd() *cobra.Command    { return nil }
-func (AppModuleBasic) GetQueryCmd() *cobra.Command { return nil }
+func (AppModuleBasic) GetTxCmd() *cobra.Command    { return cli.GetTxCmd() }
+func (AppModuleBasic) GetQueryCmd() *cobra.Command { return cli.GetQueryCmd() }
 
 // ── AppModule ─────────────────────────────────────────────────────────────────
 

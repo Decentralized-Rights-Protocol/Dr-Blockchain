@@ -20,6 +20,14 @@ func NewMsgServerImpl(k Keeper) types.MsgServer {
 
 var _ types.MsgServer = (*msgServer)(nil)
 
+// SubmitActivityProof implements Msg/SubmitActivityProof.
+//
+// State transition:
+//  1. ValidateBasic (address, CIDv1, proof type, metadata hash).
+//  2. Allowed-proof-type check against governance params.
+//  3. Per-block submission limit check (governance parameter).
+//  4. Deterministic, domain-separated proof ID with duplicate rejection.
+//  5. Persist pending proof with submitter index.
 func (s *msgServer) SubmitActivityProof(goCtx context.Context, msg *types.MsgSubmitActivityProof) (*types.MsgSubmitActivityProofResponse, error) {
 	if msg == nil {
 		return nil, sdkerrors.ErrInvalidRequest.Wrap("nil message")
@@ -29,9 +37,18 @@ func (s *msgServer) SubmitActivityProof(goCtx context.Context, msg *types.MsgSub
 	}
 
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	params := s.keeper.GetParams(ctx)
+	if !params.IsProofTypeAllowed(msg.ProofType) {
+		return nil, types.ErrInvalidProofType.Wrapf("proof_type %q is not in the allowed set", msg.ProofType)
+	}
+
+	if count := s.keeper.CountProofsInBlock(ctx); count > params.MaxProofsPerBlock {
+		return nil, types.ErrBlockLimitExceeded.Wrapf("block proof limit is %d", params.MaxProofsPerBlock)
+	}
+
 	proofID := types.BuildProofID(msg.Submitter, msg.CommitmentCID, msg.MetadataHash)
-	if _, found := s.keeper.GetActivityProof(ctx, proofID); found {
-		return nil, sdkerrors.ErrInvalidRequest.Wrap("activity proof commitment has already been submitted")
+	if s.keeper.HasActivityProof(ctx, proofID) {
+		return nil, types.ErrDuplicateProofID.Wrap("activity proof commitment has already been submitted")
 	}
 
 	now := ctx.BlockTime().UTC()
@@ -56,6 +73,12 @@ func (s *msgServer) SubmitActivityProof(goCtx context.Context, msg *types.MsgSub
 	return &types.MsgSubmitActivityProofResponse{}, nil
 }
 
+// RevokeActivityProof implements Msg/RevokeActivityProof.
+//
+// Authorization: only the original submitter or the governance module
+// account may revoke. Governance revocation happens through a standard
+// governance proposal whose final message carries Authority = gov module
+// address; the gov module executes it with that account as signer.
 func (s *msgServer) RevokeActivityProof(goCtx context.Context, msg *types.MsgRevokeActivityProof) (*types.MsgRevokeActivityProofResponse, error) {
 	if msg == nil {
 		return nil, sdkerrors.ErrInvalidRequest.Wrap("nil message")
@@ -67,13 +90,13 @@ func (s *msgServer) RevokeActivityProof(goCtx context.Context, msg *types.MsgRev
 	ctx := sdk.UnwrapSDKContext(goCtx)
 	proof, found := s.keeper.GetActivityProof(ctx, msg.ProofID)
 	if !found {
-		return nil, sdkerrors.ErrNotFound.Wrap("activity proof not found")
+		return nil, types.ErrProofNotFound
 	}
-	if proof.Submitter != msg.Authority {
-		return nil, sdkerrors.ErrUnauthorized.Wrap("only the original submitter may revoke this proof")
+	if msg.Authority != proof.Submitter && msg.Authority != s.keeper.GetAuthority() {
+		return nil, types.ErrUnauthorized.Wrap("only the original submitter or governance may revoke this proof")
 	}
 	if proof.Status == types.ProofStatusRevoked {
-		return nil, sdkerrors.ErrInvalidRequest.Wrap("activity proof is already revoked")
+		return nil, types.ErrAlreadyRevoked
 	}
 
 	proof.Status = types.ProofStatusRevoked

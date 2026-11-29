@@ -115,8 +115,7 @@ func (am AppModule) RegisterServices(cfg module.Configurator) {
 
 // RegisterInvariants registers the module invariants
 func (am AppModule) RegisterInvariants(ir sdk.InvariantRegistry) {
-	// Register invariants
-	// ir.RegisterRoute(types.ModuleName, "total-supply", keeper.TotalSupplyInvariant(am.keeper))
+	ir.RegisterRoute(types.ModuleName, "total-supply", keeper.TotalSupplyInvariant(am.keeper))
 }
 
 // InitGenesis performs module initialization from genesis

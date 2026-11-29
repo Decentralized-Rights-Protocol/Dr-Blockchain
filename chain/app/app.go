@@ -71,6 +71,9 @@ import (
 	upgradekeeper "github.com/cosmos/cosmos-sdk/x/upgrade/keeper"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
+	derimodule "github.com/decentralized-rights-protocol/drp/chain/x/deri"
+	derikeeper "github.com/decentralized-rights-protocol/drp/chain/x/deri/keeper"
+	deritypes "github.com/decentralized-rights-protocol/drp/chain/x/deri/types"
 	evidencemodule "github.com/decentralized-rights-protocol/drp/chain/x/evidence"
 	evidencekeeper "github.com/decentralized-rights-protocol/drp/chain/x/evidence/keeper"
 	evidencetypes "github.com/decentralized-rights-protocol/drp/chain/x/evidence/types"
@@ -161,6 +164,7 @@ type DRPApp struct {
 	ConsensusParamsKeeper consensuskeeper.Keeper
 
 	// ── DRP protocol keepers ───────────────────────────────────────────────
+	DeriKeeper     derikeeper.Keeper
 	PoATKeeper     poatkeeper.Keeper
 	PoSTKeeper     postkeeper.Keeper
 	RightsKeeper   rightskeeper.Keeper
@@ -212,10 +216,10 @@ func NewDRPApp(
 		minttypes.StoreKey, distrtypes.StoreKey, slashingtypes.StoreKey,
 		govtypes.StoreKey, paramstypes.StoreKey, crisistypes.StoreKey,
 		upgradetypes.StoreKey, feegranttypes.StoreKey, authzkeeper.StoreKey,
-		consensustypes.StoreKey, poattypes.StoreKey, posttypes.StoreKey,
+		consensustypes.StoreKey, deritypes.StoreKey, poattypes.StoreKey, posttypes.StoreKey,
 		rightstypes.StoreKey, trusttypes.StoreKey, evidencetypes.StoreKey,
 	)
-	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey, evidencetypes.TStoreKey)
+	tkeys := sdk.NewTransientStoreKeys(paramstypes.TStoreKey, deritypes.TStoreKey, poattypes.TStoreKey, evidencetypes.TStoreKey)
 
 	app := &DRPApp{
 		BaseApp:           bApp,
@@ -229,10 +233,21 @@ func NewDRPApp(
 	// ── DRP protocol keepers ─────────────────────────────────────────────────
 	govModAddr := authtypes.NewModuleAddress(govtypes.ModuleName).String()
 
-	app.PoATKeeper = poatkeeper.NewKeeper(encodingConfig.Marshaler, keys[poattypes.StoreKey])
-	app.PoSTKeeper = postkeeper.NewKeeper(encodingConfig.Marshaler, keys[posttypes.StoreKey])
+	app.PoATKeeper = poatkeeper.NewKeeper(
+		encodingConfig.Marshaler,
+		keys[poattypes.StoreKey],
+		tkeys[poattypes.TStoreKey],
+		govModAddr,
+	)
+	app.DeriKeeper = derikeeper.NewKeeper(
+		encodingConfig.Marshaler,
+		keys[deritypes.StoreKey],
+		tkeys[deritypes.TStoreKey],
+		govModAddr,
+	)
+	app.PoSTKeeper = postkeeper.NewKeeper(encodingConfig.Marshaler, keys[posttypes.StoreKey], govModAddr)
 	app.RightsKeeper = rightskeeper.NewKeeper(encodingConfig.Marshaler, keys[rightstypes.StoreKey])
-	app.TrustKeeper = trustkeeper.NewKeeper(encodingConfig.Marshaler, keys[trusttypes.StoreKey])
+	app.TrustKeeper = trustkeeper.NewKeeper(encodingConfig.Marshaler, keys[trusttypes.StoreKey], govModAddr)
 	app.EvidenceKeeper = evidencekeeper.NewKeeper(
 		encodingConfig.Marshaler,
 		keys[evidencetypes.StoreKey],
@@ -350,6 +365,7 @@ func NewDRPApp(
 		upgrade.NewAppModule(app.UpgradeKeeper),
 		params.NewAppModule(app.ParamsKeeper),
 		consensus.NewAppModule(app.cdc, app.ConsensusParamsKeeper),
+		derimodule.NewAppModule(encodingConfig.Marshaler, app.DeriKeeper),
 		poatmodule.NewAppModule(encodingConfig.Marshaler, app.PoATKeeper),
 		postmodule.NewAppModule(encodingConfig.Marshaler, app.PoSTKeeper),
 		rightsmodule.NewAppModule(encodingConfig.Marshaler, app.RightsKeeper),
@@ -360,14 +376,14 @@ func NewDRPApp(
 	app.mm.SetOrderBeginBlockers(
 		upgradetypes.ModuleName, minttypes.ModuleName, distrtypes.ModuleName,
 		slashingtypes.ModuleName, stakingtypes.ModuleName, authtypes.ModuleName,
-		banktypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
+		banktypes.ModuleName, deritypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
 		rightstypes.ModuleName, trusttypes.ModuleName, evidencetypes.ModuleName, govtypes.ModuleName, crisistypes.ModuleName,
 		genutiltypes.ModuleName, authztypes.ModuleName, feegranttypes.ModuleName,
 		paramstypes.ModuleName, "vesting", consensustypes.ModuleName,
 	)
 
 	app.mm.SetOrderEndBlockers(
-		crisistypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
+		crisistypes.ModuleName, deritypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
 		rightstypes.ModuleName, trusttypes.ModuleName, evidencetypes.ModuleName, govtypes.ModuleName, stakingtypes.ModuleName,
 		upgradetypes.ModuleName, minttypes.ModuleName, distrtypes.ModuleName,
 		slashingtypes.ModuleName, authtypes.ModuleName, banktypes.ModuleName,
@@ -377,7 +393,7 @@ func NewDRPApp(
 
 	app.mm.SetOrderInitGenesis(
 		authtypes.ModuleName, banktypes.ModuleName, distrtypes.ModuleName,
-		stakingtypes.ModuleName, slashingtypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
+		stakingtypes.ModuleName, slashingtypes.ModuleName, deritypes.ModuleName, poattypes.ModuleName, posttypes.ModuleName,
 		rightstypes.ModuleName, trusttypes.ModuleName, evidencetypes.ModuleName, govtypes.ModuleName,
 		minttypes.ModuleName, crisistypes.ModuleName, genutiltypes.ModuleName,
 		authztypes.ModuleName, feegranttypes.ModuleName, upgradetypes.ModuleName,
