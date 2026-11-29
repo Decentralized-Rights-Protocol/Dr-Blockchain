@@ -39,6 +39,11 @@ func (k Keeper) SetParams(ctx sdk.Context, p types.Params) error {
 	if p.MaxProofsPerBlock == 0 {
 		return types.ErrBlockLimitExceeded.Wrap("max_proofs_per_block must be positive")
 	}
+	for _, verifier := range p.AllowedVerifiers {
+		if _, err := sdk.AccAddressFromBech32(verifier); err != nil {
+			return types.ErrUnauthorized.Wrapf("invalid allowed_verifiers entry %q: %v", verifier, err)
+		}
+	}
 	store := ctx.KVStore(k.storeKey)
 	bz, err := json.Marshal(p)
 	if err != nil {
