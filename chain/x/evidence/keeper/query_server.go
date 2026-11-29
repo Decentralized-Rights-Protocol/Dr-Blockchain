@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	"github.com/decentralized-rights-protocol/drp/chain/x/evidence/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/decentralized-rights-protocol/drp/chain/x/evidence/types"
 )
 
-// queryServer returns existing keeper records as opaque JSON without migrating state.
-// Params remains Unimplemented because InitGenesis does not persist parameters.
+// queryServer serves evidence module queries from the keeper store.
 type queryServer struct {
 	types.UnimplementedQueryServer
 	keeper Keeper
@@ -21,6 +21,17 @@ var _ types.QueryServer = (*queryServer)(nil)
 
 func NewQueryServer(k Keeper) types.QueryServer { return &queryServer{keeper: k} }
 
+// Params returns the persisted module parameters as JSON.
+func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*types.QueryParamsResponse, error) {
+	params := s.keeper.GetParams(sdk.UnwrapSDKContext(ctx))
+	data, err := json.Marshal(params)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode params JSON")
+	}
+	return &types.QueryParamsResponse{ParamsJson: data}, nil
+}
+
+// Commitment returns an existing commitment as JSON.
 func (s queryServer) Commitment(ctx context.Context, req *types.QueryCommitmentRequest) (*types.QueryCommitmentResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")

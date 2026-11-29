@@ -19,6 +19,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/module"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 
+	"github.com/decentralized-rights-protocol/drp/chain/x/evidence/client/cli"
 	"github.com/decentralized-rights-protocol/drp/chain/x/evidence/keeper"
 	"github.com/decentralized-rights-protocol/drp/chain/x/evidence/types"
 )
@@ -54,8 +55,8 @@ func (AppModuleBasic) RegisterGRPCGatewayRoutes(ctx client.Context, mux *gwrunti
 		panic(err)
 	}
 }
-func (AppModuleBasic) GetTxCmd() *cobra.Command    { return nil }
-func (AppModuleBasic) GetQueryCmd() *cobra.Command { return nil }
+func (AppModuleBasic) GetTxCmd() *cobra.Command    { return cli.GetTxCmd() }
+func (AppModuleBasic) GetQueryCmd() *cobra.Command { return cli.GetQueryCmd() }
 
 type AppModule struct {
 	AppModuleBasic
@@ -67,11 +68,10 @@ func NewAppModule(cdc codec.Codec, k keeper.Keeper) AppModule { return AppModule
 func (AppModule) Name() string                                { return types.ModuleName }
 func (AppModule) RegisterInvariants(_ sdk.InvariantRegistry)  {}
 
-// RegisterServices exposes real protobuf routes while mutations remain disabled.
-// Authorization, verification and state-transition handlers must be specified
-// before enabling this module in the application.
+// RegisterServices exposes the message and query services backed by the
+// evidence keeper state machine.
 func (am AppModule) RegisterServices(cfg module.Configurator) {
-	types.RegisterMsgServer(cfg.MsgServer(), &types.UnimplementedMsgServer{})
+	types.RegisterMsgServer(cfg.MsgServer(), keeper.NewMsgServerImpl(am.keeper))
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQueryServer(am.keeper))
 }
 func (AppModule) ConsensusVersion() uint64                       { return 1 }
