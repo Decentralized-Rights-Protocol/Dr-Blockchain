@@ -6,8 +6,10 @@ import (
 	"fmt"
 
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/store/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/query"
 
 	"github.com/decentralized-rights-protocol/drp/chain/x/trust/types"
 )
@@ -98,6 +100,24 @@ func (k Keeper) GetAllTrustStates(ctx sdk.Context) []types.TrustState {
 		states = append(states, ts)
 	}
 	return states
+}
+
+// ListTrustStates returns one page of trust states ordered by address.
+func (k Keeper) ListTrustStates(ctx sdk.Context, pageRequest *query.PageRequest) ([]types.TrustState, *query.PageResponse, error) {
+	store := prefix.NewStore(ctx.KVStore(k.storeKey), types.KeyPrefixTrustState)
+	var states []types.TrustState
+	pageResp, err := query.Paginate(store, pageRequest, func(_ []byte, value []byte) error {
+		var ts types.TrustState
+		if err := json.Unmarshal(value, &ts); err != nil {
+			panic(fmt.Sprintf("trust keeper: corrupt store: %v", err))
+		}
+		states = append(states, ts)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return states, pageResp, nil
 }
 
 // InitGenesis loads the module state from a genesis state. Inconsistent

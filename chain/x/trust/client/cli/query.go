@@ -18,7 +18,7 @@ func GetQueryCmd() *cobra.Command {
 		SuggestionsMinimumDistance: 2,
 		RunE:                       client.ValidateCmd,
 	}
-	cmd.AddCommand(NewQueryParamsCmd(), NewQueryTrustStateCmd())
+	cmd.AddCommand(NewQueryParamsCmd(), NewQueryTrustStateCmd(), NewQueryTrustStatesCmd())
 	return cmd
 }
 
@@ -63,5 +63,32 @@ func NewQueryTrustStateCmd() *cobra.Command {
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
+	return cmd
+}
+
+func NewQueryTrustStatesCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "states",
+		Short: "List trust states (paginated)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientQueryContext(cmd)
+			if err != nil {
+				return err
+			}
+			pageReq, err := client.ReadPageRequest(cmd.Flags())
+			if err != nil {
+				return err
+			}
+			queryClient := types.NewQueryClient(clientCtx)
+			res, err := queryClient.TrustStates(cmd.Context(), &types.QueryTrustStatesRequest{Pagination: pageReq})
+			if err != nil {
+				return err
+			}
+			return clientCtx.PrintProto(res)
+		},
+	}
+	flags.AddQueryFlagsToCmd(cmd)
+	flags.AddPaginationFlagsToCmd(cmd, "states")
 	return cmd
 }

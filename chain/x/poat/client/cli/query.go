@@ -18,7 +18,7 @@ func GetQueryCmd() *cobra.Command {
 		SuggestionsMinimumDistance: 2,
 		RunE:                       client.ValidateCmd,
 	}
-	cmd.AddCommand(NewQueryParamsCmd(), NewQueryActivityProofCmd())
+	cmd.AddCommand(NewQueryParamsCmd(), NewQueryActivityProofCmd(), NewQueryActivityProofsCmd())
 	return cmd
 }
 
@@ -63,5 +63,36 @@ func NewQueryActivityProofCmd() *cobra.Command {
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
+	return cmd
+}
+
+func NewQueryActivityProofsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "proofs [submitter]",
+		Short: "List activity proofs, optionally by submitter (paginated)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientQueryContext(cmd)
+			if err != nil {
+				return err
+			}
+			pageReq, err := client.ReadPageRequest(cmd.Flags())
+			if err != nil {
+				return err
+			}
+			var submitter string
+			if len(args) == 1 {
+				submitter = args[0]
+			}
+			queryClient := types.NewQueryClient(clientCtx)
+			res, err := queryClient.ActivityProofs(cmd.Context(), &types.QueryActivityProofsRequest{Submitter: submitter, Pagination: pageReq})
+			if err != nil {
+				return err
+			}
+			return clientCtx.PrintProto(res)
+		},
+	}
+	flags.AddQueryFlagsToCmd(cmd)
+	flags.AddPaginationFlagsToCmd(cmd, "proofs")
 	return cmd
 }

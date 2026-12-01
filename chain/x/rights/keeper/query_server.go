@@ -31,6 +31,25 @@ func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*
 	return &types.QueryParamsResponse{ParamsJson: data}, nil
 }
 
+// Proposals returns a page of rights proposals as a JSON array.
+func (s queryServer) Proposals(ctx context.Context, req *types.QueryProposalsRequest) (*types.QueryProposalsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	records, pageResp, err := s.keeper.ListProposals(sdk.UnwrapSDKContext(ctx), req.Pagination)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if records == nil {
+		records = []types.RightsProposal{}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode records JSON")
+	}
+	return &types.QueryProposalsResponse{RecordsJson: data, Pagination: pageResp}, nil
+}
+
 func (s queryServer) Proposal(ctx context.Context, req *types.QueryProposalRequest) (*types.QueryProposalResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")

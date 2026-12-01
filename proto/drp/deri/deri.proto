@@ -3,6 +3,7 @@ syntax = "proto3";
 package drp.deri;
 
 import "cosmos/msg/v1/msg.proto";
+import "cosmos/base/query/v1beta1/pagination.proto";
 import "gogoproto/gogo.proto";
 import "google/api/annotations.proto";
 
@@ -24,6 +25,9 @@ service Query {
   }
   rpc Params(QueryParamsRequest) returns (QueryParamsResponse) {
     option (google.api.http).get = "/drp/deri/params";
+  }
+  rpc Balances(QueryBalancesRequest) returns (QueryBalancesResponse) {
+    option (google.api.http).get = "/drp/deri/all_balances";
   }
 }
 
@@ -65,6 +69,14 @@ message QueryBalanceRequest { string address = 1; }
 message QueryBalanceResponse { string balance = 1; }
 message QueryTotalSupplyRequest {}
 message QueryTotalSupplyResponse { string total_supply = 1; }
+message QueryBalancesRequest {
+  cosmos.base.query.v1beta1.PageRequest pagination = 1;
+}
+message QueryBalancesResponse {
+  // JSON array of {"address": ..., "amount": ...} entries.
+  bytes records_json = 1;
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}
 message QueryParamsRequest {}
 message QueryParamsResponse {
   Params params = 1 [(gogoproto.nullable) = false];

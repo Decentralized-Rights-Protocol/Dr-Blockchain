@@ -5,8 +5,10 @@ import (
 
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/store/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/query"
 
 	"github.com/decentralized-rights-protocol/drp/chain/x/deri/types"
 )
@@ -153,6 +155,34 @@ func (k Keeper) SetTotalSupply(ctx sdk.Context, amount sdk.Int) error {
 	}
 	store.Set(types.GetTotalSupplyKey(), bz)
 	return nil
+}
+
+// BalanceEntry is the paginated view of one account balance returned by the
+// Balances query.
+type BalanceEntry struct {
+	Address string `json:"address"`
+	Amount  string `json:"amount"`
+}
+
+// ListBalances returns one page of account balances ordered by address.
+func (k Keeper) ListBalances(ctx sdk.Context, pageRequest *query.PageRequest) ([]BalanceEntry, *query.PageResponse, error) {
+	store := prefix.NewStore(ctx.KVStore(k.storeKey), types.KeyPrefixBalance)
+	var entries []BalanceEntry
+	pageResp, err := query.Paginate(store, pageRequest, func(key, value []byte) error {
+		var amount sdk.Int
+		if err := amount.Unmarshal(value); err != nil {
+			panic(fmt.Sprintf("deri keeper: corrupt balance entry: %v", err))
+		}
+		entries = append(entries, BalanceEntry{
+			Address: sdk.AccAddress(key).String(),
+			Amount:  amount.String(),
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return entries, pageResp, nil
 }
 
 // Mint mints new $DeRi tokens to an account

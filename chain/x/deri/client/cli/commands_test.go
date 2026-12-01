@@ -4,10 +4,10 @@ import "testing"
 
 func TestCommandDeclarations(t *testing.T) {
 	query := GetQueryCmd()
-	if len(query.Commands()) != 3 {
+	if len(query.Commands()) != 4 {
 		t.Fatalf("unexpected query commands: %v", query.Commands())
 	}
-	for _, name := range []string{"balance", "total-supply", "supply", "params"} {
+	for _, name := range []string{"balance", "total-supply", "supply", "params", "balances"} {
 		cmd, _, err := query.Find([]string{name})
 		if err != nil || cmd == query {
 			t.Fatalf("query %s not registered: %v", name, err)

@@ -91,6 +91,54 @@ echo "==> Creating gentx"
 echo "==> Collecting gentxs"
 "$BIN" collect-gentxs --home "$HOME_DIR"
 
+echo "==> Enabling API server and CORS (local development)"
+HOME_DIR="$HOME_DIR" python3 - <<'PY'
+import os
+
+home = os.environ["HOME_DIR"]
+
+
+def patch_toml(path, section, updates):
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    current = None
+    seen = set()
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current = stripped[1:-1]
+        if current == section:
+            key = stripped.split("=", 1)[0].strip() if "=" in stripped else None
+            if key in updates:
+                out.append(f"{key} = {updates[key]}\n")
+                seen.add(key)
+                continue
+        out.append(line)
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(out)
+    missing = set(updates) - seen
+    if missing:
+        raise SystemExit(f"localnet.sh: keys not found in {path} [{section}]: {sorted(missing)}")
+
+# app.toml: turn on the gRPC-gateway REST API (port 1317) and allow browser
+# frontends. enabled-unsafe-cors reflects any origin; only acceptable for a
+# local development node. Production deployments must restrict
+# allowed-origins and keep enabled-unsafe-cors = false.
+patch_toml(os.path.join(home, "config", "app.toml"), "api", {
+    "enable": "true",
+    "enabled-unsafe-cors": "true",
+})
+
+# config.toml: allow the CometBFT RPC WebSocket endpoint (port 26657) to be
+# reached from browser event subscribers.
+patch_toml(os.path.join(home, "config", "config.toml"), "rpc", {
+    "cors_allowed_origins": '["*"]',
+    "cors_allowed_methods": '["HEAD", "GET", "POST"]',
+    "cors_allowed_headers": '["Origin", "Accept", "Content-Type", "X-Requested-With", "X-Server-Time"]',
+})
+PY
+
 echo "==> Starting node"
 echo "    HOME=$HOME_DIR"
 echo "    CometBFT RPC: http://127.0.0.1:26657"
