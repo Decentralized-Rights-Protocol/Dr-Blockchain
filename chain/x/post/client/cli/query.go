@@ -18,7 +18,7 @@ func GetQueryCmd() *cobra.Command {
 		SuggestionsMinimumDistance: 2,
 		RunE:                       client.ValidateCmd,
 	}
-	cmd.AddCommand(NewQueryParamsCmd(), NewQueryRecordCmd())
+	cmd.AddCommand(NewQueryParamsCmd(), NewQueryRecordCmd(), NewQueryRecordsCmd())
 	return cmd
 }
 
@@ -63,5 +63,36 @@ func NewQueryRecordCmd() *cobra.Command {
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
+	return cmd
+}
+
+func NewQueryRecordsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "records [subject]",
+		Short: "List trust status records, optionally by subject (paginated)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientQueryContext(cmd)
+			if err != nil {
+				return err
+			}
+			pageReq, err := client.ReadPageRequest(cmd.Flags())
+			if err != nil {
+				return err
+			}
+			var subject string
+			if len(args) == 1 {
+				subject = args[0]
+			}
+			queryClient := types.NewQueryClient(clientCtx)
+			res, err := queryClient.StatusRecords(cmd.Context(), &types.QueryStatusRecordsRequest{Subject: subject, Pagination: pageReq})
+			if err != nil {
+				return err
+			}
+			return clientCtx.PrintProto(res)
+		},
+	}
+	flags.AddQueryFlagsToCmd(cmd)
+	flags.AddPaginationFlagsToCmd(cmd, "records")
 	return cmd
 }

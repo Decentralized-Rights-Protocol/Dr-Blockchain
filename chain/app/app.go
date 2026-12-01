@@ -184,6 +184,8 @@ func NewDRPApp(
 	appOpts servertypes.AppOptions,
 	baseAppOptions ...func(*baseapp.BaseApp),
 ) *DRPApp {
+	db = NewEmptyValueDB(db)
+
 	encodingConfig := MakeEncodingConfig()
 	homePath := DefaultNodeHome
 	invCheckPeriod := uint(0)

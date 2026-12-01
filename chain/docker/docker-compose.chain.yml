@@ -4,6 +4,10 @@
 # Starts the DRP Cosmos L1 chain node alongside a local IPFS node.
 # This is the minimal setup for DRP evidence commitment flows.
 #
+# The node entrypoint is scripts/localnet.sh, which also enables the REST
+# API (port 1317) and permissive CORS for local development. For anything
+# reachable beyond localhost, tighten CORS first — see chain/docs/go-live-configuration.md.
+#
 # Usage:
 #   cd chain
 #   docker-compose -f docker/docker-compose.chain.yml up -d

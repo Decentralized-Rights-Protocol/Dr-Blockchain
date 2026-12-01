@@ -31,6 +31,31 @@ func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*
 	return &types.QueryParamsResponse{ParamsJson: data}, nil
 }
 
+// ActivityProofs returns a page of activity proofs, optionally filtered by
+// submitter, as a JSON array.
+func (s queryServer) ActivityProofs(ctx context.Context, req *types.QueryActivityProofsRequest) (*types.QueryActivityProofsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	if req.Submitter != "" {
+		if _, err := sdk.AccAddressFromBech32(req.Submitter); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "submitter must be a valid bech32 address")
+		}
+	}
+	records, pageResp, err := s.keeper.ListActivityProofs(sdk.UnwrapSDKContext(ctx), req.Submitter, req.Pagination)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if records == nil {
+		records = []types.ActivityProof{}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode records JSON")
+	}
+	return &types.QueryActivityProofsResponse{RecordsJson: data, Pagination: pageResp}, nil
+}
+
 func (s queryServer) ActivityProof(ctx context.Context, req *types.QueryActivityProofRequest) (*types.QueryActivityProofResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")

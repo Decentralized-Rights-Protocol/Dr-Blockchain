@@ -9,8 +9,10 @@ import (
 	"fmt"
 
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/store/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/query"
 
 	"github.com/decentralized-rights-protocol/drp/chain/x/poat/types"
 )
@@ -148,6 +150,65 @@ func (k Keeper) GetAllProofs(ctx sdk.Context) []types.ActivityProof {
 		proofs = append(proofs, proof)
 	}
 	return proofs
+}
+
+// ListActivityProofs returns one page of activity proofs. With an empty
+// submitter the primary prefix store is paginated directly (offset and key
+// pagination both supported); with a submitter the submitter index is
+// iterated and paginated in memory, offset-based only.
+func (k Keeper) ListActivityProofs(ctx sdk.Context, submitter string, pageRequest *query.PageRequest) ([]types.ActivityProof, *query.PageResponse, error) {
+	if submitter == "" {
+		store := prefix.NewStore(ctx.KVStore(k.storeKey), types.KeyPrefixProof)
+		var proofs []types.ActivityProof
+		pageResp, err := query.Paginate(store, pageRequest, func(_ []byte, value []byte) error {
+			var proof types.ActivityProof
+			if err := json.Unmarshal(value, &proof); err != nil {
+				panic(fmt.Sprintf("poat keeper: corrupt store entry: %v", err))
+			}
+			proofs = append(proofs, proof)
+			return nil
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return proofs, pageResp, nil
+	}
+	return paginateRecords(k.GetProofsBySubmitter(ctx, submitter), pageRequest)
+}
+
+// paginateRecords applies offset/limit pagination in memory. Index iteration
+// yields no page-token ordering, so key-based requests are rejected and
+// clients must page by offset.
+func paginateRecords[T any](records []T, pageRequest *query.PageRequest) ([]T, *query.PageResponse, error) {
+	if pageRequest == nil {
+		pageRequest = &query.PageRequest{}
+	}
+	if pageRequest.Key != nil {
+		return nil, nil, fmt.Errorf("key-based pagination is not supported for filtered queries; use offset pagination")
+	}
+	if pageRequest.Reverse {
+		for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
+			records[i], records[j] = records[j], records[i]
+		}
+	}
+	limit := pageRequest.Limit
+	if limit == 0 {
+		limit = query.DefaultLimit
+	}
+	total := uint64(len(records))
+	offset := pageRequest.Offset
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	pageResp := &query.PageResponse{}
+	if pageRequest.CountTotal {
+		pageResp.Total = total
+	}
+	return records[offset:end], pageResp, nil
 }
 
 // CountProofsInBlock increments and returns the number of proofs submitted

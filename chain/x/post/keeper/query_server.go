@@ -31,6 +31,31 @@ func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*
 	return &types.QueryParamsResponse{ParamsJson: data}, nil
 }
 
+// StatusRecords returns a page of status records, optionally filtered by
+// subject, as a JSON array.
+func (s queryServer) StatusRecords(ctx context.Context, req *types.QueryStatusRecordsRequest) (*types.QueryStatusRecordsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	if req.Subject != "" {
+		if _, err := sdk.AccAddressFromBech32(req.Subject); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "subject must be a valid bech32 address")
+		}
+	}
+	records, pageResp, err := s.keeper.ListStatusRecords(sdk.UnwrapSDKContext(ctx), req.Subject, req.Pagination)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if records == nil {
+		records = []types.StatusRecord{}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode records JSON")
+	}
+	return &types.QueryStatusRecordsResponse{RecordsJson: data, Pagination: pageResp}, nil
+}
+
 func (s queryServer) StatusRecord(ctx context.Context, req *types.QueryStatusRecordRequest) (*types.QueryStatusRecordResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")

@@ -7,8 +7,10 @@ import (
 	"fmt"
 
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/store/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/query"
 
 	"github.com/decentralized-rights-protocol/drp/chain/x/rights/types"
 )
@@ -111,6 +113,24 @@ func (k Keeper) GetAllProposals(ctx sdk.Context) []types.RightsProposal {
 		proposals = append(proposals, p)
 	}
 	return proposals
+}
+
+// ListProposals returns one page of rights proposals ordered by proposal ID.
+func (k Keeper) ListProposals(ctx sdk.Context, pageRequest *query.PageRequest) ([]types.RightsProposal, *query.PageResponse, error) {
+	store := prefix.NewStore(ctx.KVStore(k.storeKey), types.KeyPrefixProposal)
+	var proposals []types.RightsProposal
+	pageResp, err := query.Paginate(store, pageRequest, func(_ []byte, value []byte) error {
+		var p types.RightsProposal
+		if err := json.Unmarshal(value, &p); err != nil {
+			panic(fmt.Sprintf("rights keeper: corrupt store: %v", err))
+		}
+		proposals = append(proposals, p)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return proposals, pageResp, nil
 }
 
 // InitGenesis loads the module state from a genesis state.

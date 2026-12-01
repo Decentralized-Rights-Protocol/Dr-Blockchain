@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -53,6 +55,31 @@ func (s queryServer) TotalSupply(goCtx context.Context, req *types.QueryTotalSup
 
 	return &types.QueryTotalSupplyResponse{
 		TotalSupply: totalSupply.String(),
+	}, nil
+}
+
+// Balances implements the Query/Balances RPC method
+func (s queryServer) Balances(goCtx context.Context, req *types.QueryBalancesRequest) (*types.QueryBalancesResponse, error) {
+	if req == nil {
+		return nil, sdkerrors.ErrInvalidRequest.Wrap("nil request")
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	entries, pageResp, err := s.Keeper.ListBalances(ctx, req.Pagination)
+	if err != nil {
+		return nil, sdkerrors.ErrInvalidRequest.Wrap(err.Error())
+	}
+	if entries == nil {
+		entries = []BalanceEntry{}
+	}
+	records, err := json.Marshal(entries)
+	if err != nil {
+		return nil, fmt.Errorf("deri keeper: failed to encode records JSON: %w", err)
+	}
+
+	return &types.QueryBalancesResponse{
+		RecordsJson: records,
+		Pagination:  pageResp,
 	}, nil
 }
 

@@ -31,6 +31,25 @@ func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*
 	return &types.QueryParamsResponse{ParamsJson: data}, nil
 }
 
+// TrustStates returns a page of trust states as a JSON array.
+func (s queryServer) TrustStates(ctx context.Context, req *types.QueryTrustStatesRequest) (*types.QueryTrustStatesResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	records, pageResp, err := s.keeper.ListTrustStates(sdk.UnwrapSDKContext(ctx), req.Pagination)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if records == nil {
+		records = []types.TrustState{}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode records JSON")
+	}
+	return &types.QueryTrustStatesResponse{RecordsJson: data, Pagination: pageResp}, nil
+}
+
 func (s queryServer) TrustState(ctx context.Context, req *types.QueryTrustStateRequest) (*types.QueryTrustStateResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")

@@ -6,8 +6,10 @@ import (
 	"fmt"
 
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/store/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/query"
 
 	"github.com/decentralized-rights-protocol/drp/chain/x/post/types"
 )
@@ -131,6 +133,64 @@ func (k Keeper) GetAllRecords(ctx sdk.Context) []types.StatusRecord {
 		records = append(records, r)
 	}
 	return records
+}
+
+// ListStatusRecords returns one page of status records. With an empty
+// subject the primary prefix store is paginated directly; with a subject the
+// subject index is iterated and paginated in memory, offset-based only.
+func (k Keeper) ListStatusRecords(ctx sdk.Context, subject string, pageRequest *query.PageRequest) ([]types.StatusRecord, *query.PageResponse, error) {
+	if subject == "" {
+		store := prefix.NewStore(ctx.KVStore(k.storeKey), types.KeyPrefixStatus)
+		var records []types.StatusRecord
+		pageResp, err := query.Paginate(store, pageRequest, func(_ []byte, value []byte) error {
+			var record types.StatusRecord
+			if err := json.Unmarshal(value, &record); err != nil {
+				panic(fmt.Sprintf("post keeper: corrupt store: %v", err))
+			}
+			records = append(records, record)
+			return nil
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return records, pageResp, nil
+	}
+	return paginateRecords(k.GetRecordsBySubject(ctx, subject), pageRequest)
+}
+
+// paginateRecords applies offset/limit pagination in memory. Index iteration
+// yields no page-token ordering, so key-based requests are rejected and
+// clients must page by offset.
+func paginateRecords[T any](records []T, pageRequest *query.PageRequest) ([]T, *query.PageResponse, error) {
+	if pageRequest == nil {
+		pageRequest = &query.PageRequest{}
+	}
+	if pageRequest.Key != nil {
+		return nil, nil, fmt.Errorf("key-based pagination is not supported for filtered queries; use offset pagination")
+	}
+	if pageRequest.Reverse {
+		for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
+			records[i], records[j] = records[j], records[i]
+		}
+	}
+	limit := pageRequest.Limit
+	if limit == 0 {
+		limit = query.DefaultLimit
+	}
+	total := uint64(len(records))
+	offset := pageRequest.Offset
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	pageResp := &query.PageResponse{}
+	if pageRequest.CountTotal {
+		pageResp.Total = total
+	}
+	return records[offset:end], pageResp, nil
 }
 
 // ─── Genesis support ─────────────────────────────────────────────────────────

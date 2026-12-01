@@ -31,6 +31,31 @@ func (s queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (*
 	return &types.QueryParamsResponse{ParamsJson: data}, nil
 }
 
+// Commitments returns a page of evidence commitments, optionally filtered by
+// subject, as a JSON array.
+func (s queryServer) Commitments(ctx context.Context, req *types.QueryCommitmentsRequest) (*types.QueryCommitmentsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	if req.Subject != "" {
+		if _, err := sdk.AccAddressFromBech32(req.Subject); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "subject must be a valid bech32 address")
+		}
+	}
+	records, pageResp, err := s.keeper.ListCommitments(sdk.UnwrapSDKContext(ctx), req.Subject, req.Pagination)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if records == nil {
+		records = []types.EvidenceCommitment{}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode records JSON")
+	}
+	return &types.QueryCommitmentsResponse{RecordsJson: data, Pagination: pageResp}, nil
+}
+
 // Commitment returns an existing commitment as JSON.
 func (s queryServer) Commitment(ctx context.Context, req *types.QueryCommitmentRequest) (*types.QueryCommitmentResponse, error) {
 	if req == nil {
