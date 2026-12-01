@@ -33,14 +33,39 @@ remove it.
 ## CORS hardening for production
 
 `enabled-unsafe-cors = true` reflects **any** origin and must be disabled on
-any node reachable from the internet:
+any node reachable from the internet. Note the SDK v0.47 REST API has no
+origin allow-list: with `enabled-unsafe-cors = false` it sends **no** CORS
+headers at all. Browser access to the REST API therefore needs CORS handled
+at the reverse proxy (example below with Caddy), while the CometBFT RPC has
+native per-origin CORS in `config.toml`:
 
-1. In `app.toml` `[api]` set `enabled-unsafe-cors = false` and list the exact
-   frontend origins, e.g.:
-   `allowed-origins = ["https://app.example.org"]`
-2. In `config.toml` `[rpc]` replace `["*"]` with the same origin list.
-3. Keep REST/gRPC behind a reverse proxy with TLS; never expose the P2P port
-   (26656) to browsers.
+1. In `app.toml` `[api]` set `enabled-unsafe-cors = false`.
+2. In `config.toml` `[rpc]` replace `["*"]` with the exact frontend origin
+   list, e.g. `cors_allowed_origins = ["https://decentralizedrights.com"]`.
+3. At the reverse proxy, terminate TLS and inject CORS headers for the REST
+   host (Caddy example; frontend served from `https://decentralizedrights.com`):
+
+   ```
+   api.example-host.org {
+       @cors host api.example-host.org
+       handle {
+           @preflight method OPTIONS
+           handle @preflight {
+               header {
+                   Access-Control-Allow-Origin "https://decentralizedrights.com"
+                   Access-Control-Allow-Methods "GET, POST, OPTIONS"
+                   Access-Control-Allow-Headers "Origin, Content-Type, Accept, X-Cosmos-Block-Height"
+                   Access-Control-Max-Age "86400"
+               }
+               respond 204
+           }
+           header Access-Control-Allow-Origin "https://decentralizedrights.com"
+           reverse_proxy 127.0.0.1:1317
+       }
+   }
+   ```
+4. Keep REST/RPC behind a reverse proxy with TLS; never expose the P2P port
+   (26656) to browsers, and do not proxy gRPC (9090) to the public internet.
 
 For the Docker deployment, override the entrypoint config after
 `docker-compose -f docker/docker-compose.chain.yml up -d` by editing the
