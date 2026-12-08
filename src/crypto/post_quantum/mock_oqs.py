@@ -36,14 +36,29 @@ class MockKeyEncapsulation:
 
 
 class MockSignature:
-    """Mock CRYSTALS-Dilithium signature"""
+    """Mock CRYSTALS-Dilithium signature
+
+    The mock has no real Dilithium security, but it must still reject tampered
+    messages, modified signatures, and mismatched public keys so that callers
+    never observe a false positive verification result from the fallback.
+    """
+
+    MOCK_SIGNATURE_SIZE = 3293  # Dilithium3 signature size
 
     def __init__(self, algorithm: str):
         self.algorithm = algorithm
+        self._generated_public_key: bytes = None
+        self._imported_public_key: bytes = None
+
+    def _mock_signature(self, public_key: bytes, message: bytes) -> bytes:
+        core = hashlib.sha256(public_key + message).digest()
+        repetitions = self.MOCK_SIGNATURE_SIZE // len(core) + 1
+        return (core * repetitions)[: self.MOCK_SIGNATURE_SIZE]
 
     def generate_keypair(self) -> bytes:
         """Generate mock public key"""
-        return secrets.token_bytes(1952)  # Dilithium3 public key size
+        self._generated_public_key = secrets.token_bytes(1952)  # Dilithium3 public key size
+        return self._generated_public_key
 
     def export_secret_key(self) -> bytes:
         """Export mock private key"""
@@ -55,18 +70,20 @@ class MockSignature:
 
     def import_public_key(self, key: bytes):
         """Import mock public key"""
-        pass
+        self._imported_public_key = bytes(key)
 
     def sign(self, message: bytes) -> bytes:
         """Generate mock signature"""
-        # Create deterministic mock signature based on message
-        sig_data = hashlib.sha256(message + b"mock_signature").digest()
-        return sig_data + secrets.token_bytes(3293 - 32)  # Dilithium3 signature size
+        if self._generated_public_key is None:
+            raise ValueError("mock signature object has no generated key pair")
+        return self._mock_signature(self._generated_public_key, message)
 
     def verify(self, message: bytes, signature: bytes) -> bool:
-        """Verify mock signature"""
-        # Mock verification - always returns True for demo
-        return len(signature) >= 3293  # Check minimum signature size
+        """Verify mock signature against the imported (or generated) public key"""
+        public_key = self._imported_public_key
+        if public_key is None:
+            return False
+        return signature == self._mock_signature(public_key, message)
 
     def __enter__(self):
         return self
