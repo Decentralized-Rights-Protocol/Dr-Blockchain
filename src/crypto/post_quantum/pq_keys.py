@@ -60,6 +60,15 @@ class PostQuantumCryptoError(Exception):
     pass
 
 
+class KeystoreUnlockError(PostQuantumCryptoError):
+    """Raised when an existing encrypted keystore cannot be decrypted or parsed.
+
+    This indicates a locked or corrupted keystore: wrong master password, corrupted
+    ciphertext, invalid authentication tag, or an unsupported store format. The
+    manager must never treat such a failure as an empty keystore.
+    """
+
+
 @dataclass
 class KyberKeyPair:
     """CRYSTALS-Kyber key pair for key encapsulation"""
@@ -205,7 +214,10 @@ class PostQuantumKeyManager:
             raise PostQuantumCryptoError("cryptography library not available")
 
         self.keystore_path = Path(keystore_path)
+        created_dir = not self.keystore_path.exists()
         self.keystore_path.mkdir(parents=True, exist_ok=True)
+        if created_dir:
+            os.chmod(self.keystore_path, 0o700)
 
         self.key_lifetime_days = key_lifetime_days
         self.master_password = master_password or self._generate_master_password()
@@ -218,6 +230,10 @@ class PostQuantumKeyManager:
         self._kyber_keys: Dict[str, KyberKeyPair] = {}
         self._dilithium_keys: Dict[str, DilithiumKeyPair] = {}
         self._revoked_keys: set = set()
+
+        # Explicit unlock state: only True after the existing keystore (if any) has
+        # been successfully decrypted and parsed, or when no keystore exists yet.
+        self._keystore_unlocked = False
 
         self._load_keys()
 
@@ -288,6 +304,8 @@ class PostQuantumKeyManager:
 
             return keypair
 
+        except KeystoreUnlockError:
+            raise
         except Exception as e:
             raise PostQuantumCryptoError(f"Failed to generate Kyber key pair: {e}")
 
@@ -328,6 +346,8 @@ class PostQuantumKeyManager:
 
             return keypair
 
+        except KeystoreUnlockError:
+            raise
         except Exception as e:
             raise PostQuantumCryptoError(f"Failed to generate Dilithium key pair: {e}")
 
@@ -374,7 +394,23 @@ class PostQuantumKeyManager:
         return key_id in self._revoked_keys
 
     def _save_keys(self):
-        """Save keys to encrypted storage"""
+        """Save keys to encrypted storage atomically.
+
+        Refuses to persist when the existing keystore was never successfully
+        unlocked, so a failed unlock can never cause the stored ciphertext to be
+        truncated or replaced with a near-empty store.
+        """
+        if not self._keystore_unlocked:
+            raise KeystoreUnlockError(
+                "Refusing to save keys: the existing keystore is locked because it "
+                "could not be decrypted or parsed. No stored key material has been "
+                "modified. Unlock with the correct master password, or explicitly "
+                "reset the keystore via PostQuantumKeyManager.reset_keystore()."
+            )
+
+        key_file = self.keystore_path / "keys.enc"
+        tmp_file = key_file.with_name(f".{key_file.name}.{os.getpid()}.tmp")
+
         try:
             # Prepare data for encryption
             data = {
@@ -386,19 +422,37 @@ class PostQuantumKeyManager:
 
             json_data = json.dumps(data, indent=2).encode()
 
-            # Encrypt and save
+            # Encrypt and write to a private temporary file, then atomically replace
             salt, nonce, ciphertext = self._encrypt_key(json_data, self.master_password)
 
-            with open(self.keystore_path / "keys.enc", "wb") as f:
+            fd = os.open(str(tmp_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
                 f.write(salt + nonce + ciphertext)
+                f.flush()
+                os.fsync(f.fileno())
+
+            os.replace(tmp_file, key_file)
+            os.chmod(key_file, 0o600)
 
         except Exception as e:
-            raise PostQuantumCryptoError(f"Failed to save keys: {e}")
+            try:
+                if tmp_file.exists():
+                    tmp_file.unlink()
+            except OSError:
+                pass
+            raise PostQuantumCryptoError(f"Failed to save keys: {type(e).__name__}") from e
 
     def _load_keys(self):
-        """Load keys from encrypted storage"""
+        """Load keys from encrypted storage.
+
+        A missing keystore means legitimate first-time initialization. An existing
+        keystore that cannot be decrypted or parsed is an explicit failure: the
+        manager stays locked and raises instead of continuing with empty key
+        collections, which would otherwise let later saves overwrite the store.
+        """
         key_file = self.keystore_path / "keys.enc"
         if not key_file.exists():
+            self._keystore_unlocked = True
             return
 
         try:
@@ -406,7 +460,7 @@ class PostQuantumKeyManager:
                 data = f.read()
 
             if len(data) < 28:  # salt (16) + nonce (12)
-                return
+                raise ValueError("keystore file is truncated or not a valid encrypted store")
 
             salt = data[:16]
             nonce = data[16:28]
@@ -414,22 +468,62 @@ class PostQuantumKeyManager:
 
             # Decrypt
             json_data = self._decrypt_key(salt, nonce, ciphertext, self.master_password)
-            data = json.loads(json_data.decode())
+            parsed = json.loads(json_data.decode())
 
-            # Load keys
-            self._kyber_keys = {
-                k: KyberKeyPair.from_dict(v) for k, v in data.get("kyber_keys", {}).items()
+            if not isinstance(parsed, dict):
+                raise ValueError("keystore payload is not a valid key store document")
+
+            # Parse into locals first so a malformed entry cannot leave the manager
+            # partially loaded
+            kyber_keys = {
+                k: KyberKeyPair.from_dict(v) for k, v in parsed.get("kyber_keys", {}).items()
             }
 
-            self._dilithium_keys = {
-                k: DilithiumKeyPair.from_dict(v) for k, v in data.get("dilithium_keys", {}).items()
+            dilithium_keys = {
+                k: DilithiumKeyPair.from_dict(v)
+                for k, v in parsed.get("dilithium_keys", {}).items()
             }
 
-            self._revoked_keys = set(data.get("revoked_keys", []))
+            revoked_keys = set(parsed.get("revoked_keys", []))
+
+            self._kyber_keys = kyber_keys
+            self._dilithium_keys = dilithium_keys
+            self._revoked_keys = revoked_keys
+            self._keystore_unlocked = True
 
         except Exception as e:
-            # If decryption fails, start with empty keys
-            print(f"Warning: Could not load existing keys: {e}")
+            self._keystore_unlocked = False
+            raise KeystoreUnlockError(
+                f"Failed to unlock existing keystore at {key_file} ({type(e).__name__}). "
+                "This is caused by an incorrect master password, corrupted ciphertext, "
+                "or an unsupported store format. The stored key material was NOT "
+                "modified. Unlock with the correct master password, or explicitly "
+                "reset the keystore via PostQuantumKeyManager.reset_keystore()."
+            ) from e
+
+    @classmethod
+    def reset_keystore(
+        cls,
+        keystore_path: Union[str, Path],
+        master_password: Optional[str] = None,
+        key_lifetime_days: int = 365,
+    ) -> "PostQuantumKeyManager":
+        """Explicitly destroy an existing keystore and create a fresh one.
+
+        This is the only sanctioned path for replacing key material that can no
+        longer be unlocked (for example after a lost master password). It never
+        runs implicitly: callers must invoke it deliberately and accept that all
+        previously stored keys are permanently destroyed.
+        """
+        path = Path(keystore_path)
+        key_file = path / "keys.enc"
+        if key_file.exists():
+            key_file.unlink()
+        return cls(
+            keystore_path=path,
+            master_password=master_password,
+            key_lifetime_days=key_lifetime_days,
+        )
 
 
 class KeyRotationManager:
@@ -505,14 +599,27 @@ class KeyRotationManager:
         if old_key is None:
             return None
 
+        # The key lifetime is owned by the contained key manager; never fall back
+        # to an undefined or unintended value
+        lifetime_days = getattr(self.key_manager, "key_lifetime_days", None)
+        if (
+            isinstance(lifetime_days, bool)
+            or not isinstance(lifetime_days, int)
+            or lifetime_days <= 0
+        ):
+            raise PostQuantumCryptoError(
+                "Key rotation requires a positive integer 'key_lifetime_days' on the "
+                f"key manager, got {lifetime_days!r}"
+            )
+
         # Generate new key with same algorithm
         if key_type == "kyber":
             new_key = self.key_manager.generate_kyber_keypair(
-                algorithm=old_key.algorithm, expires_in_days=self.key_lifetime_days
+                algorithm=old_key.algorithm, expires_in_days=lifetime_days
             )
         else:
             new_key = self.key_manager.generate_dilithium_keypair(
-                algorithm=old_key.algorithm, expires_in_days=self.key_lifetime_days
+                algorithm=old_key.algorithm, expires_in_days=lifetime_days
             )
 
         # Update rotation schedule

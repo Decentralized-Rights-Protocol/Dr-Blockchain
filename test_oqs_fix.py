@@ -2,13 +2,39 @@
 # -*- coding: utf-8 -*-
 """
 Test script to verify OQS (Open Quantum Safe) library fix
-This script tests the correct python-oqs package installation and usage
+
+This script tests the correct python-oqs package installation and usage.
+
+Exit codes:
+    0 - all tests passed
+    1 - one or more tests failed (including invalid signature acceptance,
+        backend errors, or a missing OQS backend)
 """
 
+import hashlib
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+def _verify_signature(sig, message, signature, public_key):
+    """Return True only when the backend accepts the signature.
+
+    A backend error while verifying is treated as a rejected (invalid)
+    signature, never as a success.
+    """
+    try:
+        return bool(sig.verify(message, signature, public_key))
+    except Exception as e:
+        print("      Signature rejected ({}: {})".format(type(e).__name__, e))
+        return False
+
+
+def _report_check(name, ok):
+    print("   [{}] {}".format("OK" if ok else "FAIL", name))
+    return ok
 
 
 def test_oqs_import():
@@ -22,7 +48,18 @@ def test_oqs_import():
         import oqs
 
         print("   [OK] OQS imported successfully")
+    except ImportError as e:
+        print("   [ERROR] OQS import failed: {}".format(e))
+        print("\n[SOLUTION]")
+        print("   1. Uninstall the wrong package: pip uninstall oqs")
+        print("   2. Install the correct package: pip install python-oqs")
+        print("   3. Run this test again")
+        return False
+    except Exception as e:
+        print("   [ERROR] Unexpected error during OQS import: {}".format(e))
+        return False
 
+    try:
         # Test Signature class
         print("2. Testing Signature class...")
         try:
@@ -41,9 +78,47 @@ def test_oqs_import():
             signature = sig.sign(message)
             print("   [OK] Generated signature (length: {} bytes)".format(len(signature)))
 
-            # Test verification
-            is_valid = sig.verify(message, signature, public_key)
-            print("   [OK] Signature verification: {}".format("PASSED" if is_valid else "FAILED"))
+            # Test verification semantics: valid input must verify, every
+            # mutated input must be rejected
+            wrong_key_sig = oqs.Signature("Dilithium2")
+            wrong_public_key = wrong_key_sig.generate_keypair()
+            tampered_signature = signature[:-1] + bytes([signature[-1] ^ 0x01])
+
+            checks = [
+                (
+                    "valid signature and original message verify",
+                    _verify_signature(sig, message, signature, public_key) is True,
+                ),
+                (
+                    "modified message is rejected",
+                    _verify_signature(sig, b"Hello, post-quantum world!!", signature, public_key)
+                    is False,
+                ),
+                (
+                    "modified signature is rejected",
+                    _verify_signature(sig, message, tampered_signature, public_key) is False,
+                ),
+                (
+                    "wrong public key is rejected",
+                    _verify_signature(sig, message, signature, wrong_public_key) is False,
+                ),
+                (
+                    "empty signature is rejected",
+                    _verify_signature(sig, message, b"", public_key) is False,
+                ),
+                (
+                    "malformed signature is rejected",
+                    _verify_signature(sig, message, b"\x00" * 64, public_key) is False,
+                ),
+            ]
+
+            all_checks_passed = True
+            for name, ok in checks:
+                all_checks_passed = _report_check(name, ok) and all_checks_passed
+
+            if not all_checks_passed:
+                print("   [ERROR] Dilithium verification does not reject invalid input")
+                return False
 
         except AttributeError as e:
             print("   [ERROR] Signature class error: {}".format(e))
@@ -75,13 +150,6 @@ def test_oqs_import():
         print("\n[SUCCESS] All OQS tests passed!")
         return True
 
-    except ImportError as e:
-        print("   [ERROR] OQS import failed: {}".format(e))
-        print("\n[SOLUTION]")
-        print("   1. Uninstall the wrong package: pip uninstall oqs")
-        print("   2. Install the correct package: pip install python-oqs")
-        print("   3. Run this test again")
-        return False
     except Exception as e:
         print("   [ERROR] Unexpected error: {}".format(e))
         return False
@@ -95,11 +163,15 @@ def test_drp_pq_modules():
     try:
         # Test pq_keys module
         print("1. Testing pq_keys module...")
-        from src.crypto.post_quantum.pq_keys import (
-            PostQuantumKeyManager,
-            generate_dilithium_keypair,
-            generate_kyber_keypair,
-        )
+        try:
+            from src.crypto.post_quantum.pq_keys import (
+                PostQuantumKeyManager,
+                generate_dilithium_keypair,
+                generate_kyber_keypair,
+            )
+        except ImportError as e:
+            print("   [ERROR] DRP module import failed: {}".format(e))
+            return False
 
         print("   [OK] pq_keys module imported successfully")
 
@@ -116,15 +188,16 @@ def test_drp_pq_modules():
             print("   [ERROR] Key generation failed: {}".format(e))
             return False
 
-        # Test key manager
+        # Test key manager in an isolated temporary keystore
         print("3. Testing key manager...")
         try:
-            km = PostQuantumKeyManager(keystore_path=".test_keystore")
-            stored_kyber = km.generate_kyber_keypair("Kyber512", expires_in_days=30)
-            stored_dilithium = km.generate_dilithium_keypair("Dilithium2", expires_in_days=30)
-            print("   [OK] Key manager operations successful")
-            print("      Stored Kyber key: {}".format(stored_kyber.key_id))
-            print("      Stored Dilithium key: {}".format(stored_dilithium.key_id))
+            with tempfile.TemporaryDirectory(prefix="drp_oqs_test_") as keystore_dir:
+                km = PostQuantumKeyManager(keystore_path=keystore_dir)
+                stored_kyber = km.generate_kyber_keypair("Kyber512", expires_in_days=30)
+                stored_dilithium = km.generate_dilithium_keypair("Dilithium2", expires_in_days=30)
+                print("   [OK] Key manager operations successful")
+                print("      Stored Kyber key: {}".format(stored_kyber.key_id))
+                print("      Stored Dilithium key: {}".format(stored_dilithium.key_id))
 
         except Exception as e:
             print("   [ERROR] Key manager failed: {}".format(e))
@@ -133,16 +206,13 @@ def test_drp_pq_modules():
         print("\n[SUCCESS] All DRP post-quantum module tests passed!")
         return True
 
-    except ImportError as e:
-        print("   [ERROR] DRP module import failed: {}".format(e))
-        return False
     except Exception as e:
         print("   [ERROR] Unexpected error: {}".format(e))
         return False
 
 
 def main():
-    """Main test function"""
+    """Main test function; returns 0 on success and 1 on any failure"""
     print("[START] DRP OQS Fix Verification Test")
     print("=" * 60)
 
@@ -152,21 +222,26 @@ def main():
     if oqs_ok:
         # Test DRP modules
         drp_ok = test_drp_pq_modules()
-
-        if drp_ok:
-            print("\n[SUCCESS] ALL TESTS PASSED!")
-            print("[OK] OQS library is working correctly")
-            print("[OK] DRP post-quantum modules are working correctly")
-            print("\n[INFO] You can now use the DRP post-quantum features!")
-        else:
-            print("\n[ERROR] DRP module tests failed")
-            print("[INFO] Check the error messages above for details")
     else:
-        print("\n[ERROR] OQS library tests failed")
-        print("[INFO] Install the correct package: pip install python-oqs")
+        drp_ok = False
 
     print("\n" + "=" * 60)
 
+    if oqs_ok and drp_ok:
+        print("\n[SUCCESS] ALL TESTS PASSED!")
+        print("[OK] OQS library is working correctly")
+        print("[OK] DRP post-quantum modules are working correctly")
+        print("\n[INFO] You can now use the DRP post-quantum features!")
+        return 0
+
+    if not oqs_ok:
+        print("\n[ERROR] OQS library tests failed")
+        print("[INFO] Install the correct package: pip install python-oqs")
+    else:
+        print("\n[ERROR] DRP module tests failed")
+        print("[INFO] Check the error messages above for details")
+    return 1
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
