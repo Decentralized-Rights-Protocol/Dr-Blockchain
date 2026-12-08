@@ -599,14 +599,27 @@ class KeyRotationManager:
         if old_key is None:
             return None
 
+        # The key lifetime is owned by the contained key manager; never fall back
+        # to an undefined or unintended value
+        lifetime_days = getattr(self.key_manager, "key_lifetime_days", None)
+        if (
+            isinstance(lifetime_days, bool)
+            or not isinstance(lifetime_days, int)
+            or lifetime_days <= 0
+        ):
+            raise PostQuantumCryptoError(
+                "Key rotation requires a positive integer 'key_lifetime_days' on the "
+                f"key manager, got {lifetime_days!r}"
+            )
+
         # Generate new key with same algorithm
         if key_type == "kyber":
             new_key = self.key_manager.generate_kyber_keypair(
-                algorithm=old_key.algorithm, expires_in_days=self.key_lifetime_days
+                algorithm=old_key.algorithm, expires_in_days=lifetime_days
             )
         else:
             new_key = self.key_manager.generate_dilithium_keypair(
-                algorithm=old_key.algorithm, expires_in_days=self.key_lifetime_days
+                algorithm=old_key.algorithm, expires_in_days=lifetime_days
             )
 
         # Update rotation schedule
